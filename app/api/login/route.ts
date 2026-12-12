@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resError, resOk, resOkData } from "../APIResponse";
-import { attemptLogin } from "../util/AccountHelper";
+import { attemptLogin, UNVERIFIED_LOGIN_MESSAGE, UNVERIFIED_LOGIN_RECENT_MESSAGE } from "../util/AccountHelper";
+import { getClientIp, TOO_MANY_LOGIN_ATTEMPTS_FROM_IP } from "../util/IpThrottle";
 import { z } from "zod";
+import { TOO_MANY_LOGIN_ATTEMPTS } from "../util/LoginThrottle";
 
 const loginSchema = z.object({
     email: z.string().email(),
@@ -16,12 +18,21 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     
     try
     {
-        const token = await attemptLogin(schema.data!.email, schema.data!.password);
+        const token = await attemptLogin(schema.data!.email, schema.data!.password, getClientIp(request.headers));
 
         return NextResponse.json(resOkData({ token }));
     }
     catch (error)
     {
+        if (error instanceof Error && error.message === TOO_MANY_LOGIN_ATTEMPTS) {
+            return NextResponse.json(resError(TOO_MANY_LOGIN_ATTEMPTS), { status: 429 });
+        }
+        if (error instanceof Error && error.message === TOO_MANY_LOGIN_ATTEMPTS_FROM_IP) {
+            return NextResponse.json(resError(TOO_MANY_LOGIN_ATTEMPTS_FROM_IP), { status: 429 });
+        }
+        if (error instanceof Error && (error.message === UNVERIFIED_LOGIN_MESSAGE || error.message === UNVERIFIED_LOGIN_RECENT_MESSAGE)) {
+            return NextResponse.json(resError(error.message));
+        }
         return NextResponse.json(resError("Incorrect email or password!"));
     }
 }

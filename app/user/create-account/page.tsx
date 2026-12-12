@@ -8,7 +8,7 @@ import Image from "next/image";
 import { ProgressBar } from "@/app/components/ProgressBar";
 import { RiCoupon2Fill } from "react-icons/ri";
 import { useEffect, useRef, useState } from "react";
-import { Departments, YearsOfStudy } from "@/app/Types/Account/Account";
+import { Departments, SignupResult, YearsOfStudy } from "@/app/Types/Account/Account";
 
 function SubmitButton() {
 	const { pending } = useFormStatus();
@@ -24,12 +24,12 @@ function SubmitButton() {
 //using this pattern allows us to perform client side validation before sending a request to the
 //server to create the account. This can reduce the number of server calls and client
 //side validation is much faster than server-side validation.
-async function clientSideValidation(prevState: string, formData: FormData) {
+async function clientSideValidation(prevState: SignupResult, formData: FormData): Promise<SignupResult> {
 	let password = formData.get("password");
 	let confirmPassword = formData.get("confirm-password");
 
 	if (password !== confirmPassword) {
-		return "Passwords do not match!";
+		return { status: "error", message: "Passwords do not match!" };
 	}
 
 	return await tryCreateAccount(prevState, formData);
@@ -37,9 +37,9 @@ async function clientSideValidation(prevState: string, formData: FormData) {
 
 export default function CreateAccount() {
 	//note that Server component cannot return null or Class objects, only plain JSONs and primitive types
-	let [error, formAction] = useFormState<string, FormData>(
+	let [result, formAction] = useFormState<SignupResult, FormData>(
 		clientSideValidation,
-		""
+		{ status: "idle", message: "" }
 	);
 
 	return (
@@ -56,6 +56,14 @@ export default function CreateAccount() {
 					Sign up for Additive Manufacturing Lab
 				</h1>
 				<br />
+				{result.status === "sent" ? (
+					<div className="py-2 w-full">
+						<p role="status">{result.message}</p>
+						<p className="text-sm mt-2">
+							It may take up to 4 minutes for PNW to process the email. The link works for a limited time.
+						</p>
+					</div>
+				) : (
 				<div className="py-2 w-full">
 					<form action={formAction}>
 						<Input
@@ -113,9 +121,10 @@ export default function CreateAccount() {
 						/>
 
 						<SubmitButton />
-						<p className="text-sm text-red-500">{error}</p>
+						<p className="text-sm text-red-500">{result.status === "error" ? result.message : ""}</p>
 					</form>
 				</div>
+				)}
 
 				<a href="/user/login">
 					<p className="w-full pb-4 text-sm text-left underline">

@@ -1,3 +1,4 @@
+import { requireAdminPage } from "@/app/api/util/PageGuards";
 import HorizontalWrap from "@/app/components/HorizontalWrap";
 import Spinner from "@/app/components/Spinner";
 import { Suspense } from "react";
@@ -5,6 +6,8 @@ import AddRegistrationSpanForm from "./AddRegistrationForm";
 import RegistrationSpanBlocks from "./RegistrationSpanBlocks";
 
 export default async function Accounting() {
+	await requireAdminPage();
+
 
     return (
         <>

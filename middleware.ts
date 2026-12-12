@@ -6,7 +6,6 @@ import getConfig from "./app/getConfig";
 const envConfig = getConfig();
 
 const PUBLIC_PREFIXES = [
-	"/api/hooks/stripe",
 	"/favicon.ico",
 	"/robots.txt",
 	"/materials",
@@ -40,12 +39,7 @@ export function middleware(request: NextRequest) {
 	// Farm API uses its own validation middleware
 	if (pathname.startsWith("/api/farm")) return farmMiddleware(request);
 
-	// Logout: clear session and redirect home
-	if (pathname.startsWith("/user/logout")) {
-		const res = NextResponse.redirect(envConfig.hostURL);
-		res.cookies.delete(envConfig.sessionCookie);
-		return res;
-	}
+	// /user/logout is handled by app/user/logout/route.ts, which also ends the session in the database.
 
 	// All other routes: allow through, they will validate auth using serve* helpers
 	return NextResponse.next();

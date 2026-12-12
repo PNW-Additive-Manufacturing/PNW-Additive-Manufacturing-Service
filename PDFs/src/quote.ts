@@ -6,12 +6,20 @@ import { docApplyStandardFont, docRegisterStandardFonts } from "./docFonts";
 import { writePDFToStream } from "./docUtilities";
 import { formatCurrencyUSD } from "./formatting";
 
+// Size limits. The PDF is laid out synchronously, so one very large quote blocks every other
+// request of the server while it renders: 20,000 items took 90 seconds.
+export const MAX_QUOTE_ITEMS = 200;
+const MAX_NAME_LENGTH = 200;
+const MAX_DESCRIPTION_LENGTH = 1000;
+const MAX_UNIT_COST_IN_CENTS = 100000000;
+const MAX_QUANTITY = 100000;
+
 export const QuoteItemSchema = z.object({
 
-    name: z.string(),
-    description: z.string().optional(),
-    unitCostInCents: z.number().int().min(0),
-    quantity: z.number().min(1),
+    name: z.string().max(MAX_NAME_LENGTH),
+    description: z.string().max(MAX_DESCRIPTION_LENGTH).optional(),
+    unitCostInCents: z.number().int().min(0).max(MAX_UNIT_COST_IN_CENTS),
+    quantity: z.number().int().min(1).max(MAX_QUANTITY),
     taxInCents: z.number(),
     discountPercent: z.number().min(0).max(1)
 
@@ -27,13 +35,13 @@ export const QuotePayment = z
 
 export const QuoteSchema = z.object({
 
-    quoteNumber: z.string().optional(),
-    preparer: z.object({ name: z.string(), email: z.email() }).optional(),
+    quoteNumber: z.string().max(MAX_NAME_LENGTH).optional(),
+    preparer: z.object({ name: z.string().max(MAX_NAME_LENGTH), email: z.email() }).optional(),
     preparedAt: z.coerce.date().optional(),
     expirationDate: z.coerce.date().optional(),
     declinedAt: z.coerce.date().optional(),
-    contact: z.object({ name: z.string(), email: z.email() }),
-    items: QuoteItemSchema.array().min(1),
+    contact: z.object({ name: z.string().max(MAX_NAME_LENGTH), email: z.email() }),
+    items: QuoteItemSchema.array().min(1).max(MAX_QUOTE_ITEMS),
     feesCostInCents: z.coerce.number().default(0),
     payment: QuotePayment.optional()
 

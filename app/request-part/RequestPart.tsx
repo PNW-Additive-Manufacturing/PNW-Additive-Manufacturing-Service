@@ -20,7 +20,9 @@ import Filament, { getUniqueManufacturingMethods, getUniqueMaterials } from "../
 import { Material } from "../Types/Material/Material";
 import { formatBytes } from "../utils/StringUtils";
 
-const uploadLimitInBytes = 99 * Math.pow(10, 6); // 99 MB
+// Keep in step with the per-file limit in submitOrder (app/api/server-actions/Order.ts), which is 20 MB.
+// That file is "use server", so it cannot export the number.
+const uploadLimitInBytes = 20_000_000;
 
 type ActiveSpanData = { id: string; name: string; beginAt: string; endAt: string } | null;
 
@@ -478,8 +480,12 @@ function PartSelectionUploadModel({ existingModels, onSelect, onCancel }: { exis
     const handleFiles = useCallback(async (files: FileList) => {
         const file = files[0];
         if (!file) return;
+        if (file.size > uploadLimitInBytes) {
+            setParseError(`"${file.name}" is ${formatBytes(file.size, 1)}. Files can be at most ${formatBytes(uploadLimitInBytes, 0)}.`);
+            return;
+        }
 
-        const duplicate = existingModels.find(m => isFileEqual(m.file, file));
+        const duplicate =existingModels.find(m => isFileEqual(m.file, file));
         if (duplicate) { onSelect(duplicate); return; }
 
         const model: UploadedModel = {
@@ -704,6 +710,10 @@ function PartSelection({ onNext, materials, defaultValue }: { defaultValue?: Par
     const handleFiles = useCallback(async (files: FileList) => {
         const file = files[0];
         if (!file) return;
+        if (file.size > uploadLimitInBytes) {
+            setParseError(`"${file.name}" is ${formatBytes(file.size, 1)}. Files can be at most ${formatBytes(uploadLimitInBytes, 0)}.`);
+            return;
+        }
         const existing = uniqueBy(selectedParts.map(p => p.model), m => m.fileName).find(m => isFileEqual(m.file, file));
         if (existing) { setModifyingPart({ stage: 1, submission: { model: existing } }); return; }
         const model: UploadedModel = { file, fileName: file.name, name: cleanseFilename(file.name), extension: file.name.split(".").at(-1)!, sizeInBytes: file.size };

@@ -37,10 +37,7 @@ export default function usePartModifier()
             data_to_update.set("costInDollars", modified.priceInDollars as any); 
         }
 
-        console.log(original, modified);
-        
-        console.log(data_to_update);
-        console.log(formAction(data_to_update));
+        formAction(data_to_update);
 
     }, []);
 

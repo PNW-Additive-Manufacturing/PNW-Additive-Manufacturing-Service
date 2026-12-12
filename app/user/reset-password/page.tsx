@@ -1,5 +1,3 @@
-"use server";
-
 import getConfig from "@/app/getConfig";
 import { redirect } from "next/navigation";
 import { z } from "zod";

@@ -2,6 +2,7 @@ import "server-only";
 import db from "@/app/api/Database";
 import { RegistrationSpan, RegistrationSpanEntry, RegistrationSpanEntrySchema, RegistrationSpanSchema } from "./RegistrationSpan";
 import { PostgresError } from "postgres";
+import { UserFacingError } from "@/app/api/APIResponse";
 import { correctSQLCasingWithZod } from "@/app/utils/CasingUtils";
 
 export async function queryInCompleteReregistration(date: Date, accountEmail: string): Promise<null | RegistrationSpan> {
@@ -72,8 +73,15 @@ export async function recordAccountInRegistrationSpan(spanID: RegistrationSpan["
         if ((error as PostgresError)?.code === "23505") {
             return;
         }
+        // Foreign key violation: the period id does not exist. Say so in plain words
+        // instead of passing the database's error text on to the browser.
+        if ((error as PostgresError)?.code === "23503") {
+            throw new UserFacingError("That registration period does not exist.");
+        }
         else {
-            throw error;
+            // Other database errors name tables and columns, so only a fixed message goes on.
+            console.error("Failed to record the registration entry:", error);
+            throw new UserFacingError("The registration could not be saved. Please try again.");
         }
     }
 }

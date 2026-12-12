@@ -5,7 +5,7 @@ import getConfig from "../getConfig";
 
 const envConfig = getConfig();
 const sql = postgres(envConfig.dbConnectionString, {
-    max: 10000,
+    max: 20,
     idle_timeout: 5
 });
 

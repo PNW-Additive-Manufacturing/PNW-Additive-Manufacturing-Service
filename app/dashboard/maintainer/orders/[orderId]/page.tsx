@@ -1,5 +1,4 @@
-"use server";
-
+import { requireStaffPage } from "@/app/api/util/PageGuards";
 import { RequestServe } from "@/app/Types/Request/RequestServe";
 import RequestEditor from "./RequestEditor";
 import AccountServe from "@/app/Types/Account/AccountServe";
@@ -9,6 +8,8 @@ import { RequestWithEmails, RequestWithParts } from "@/app/Types/Request/Request
 import HorizontalWrap from "@/app/components/HorizontalWrap";
 
 export default async function Page(req: { params: { orderId: string } }) {
+	await requireStaffPage();
+
 	let request = await RequestServe.fetchByIDWithAll(req.params.orderId);
 	if (request == undefined) return <ErrorPrompt code={"404"} details={"Request does not exist!"}></ErrorPrompt>
 

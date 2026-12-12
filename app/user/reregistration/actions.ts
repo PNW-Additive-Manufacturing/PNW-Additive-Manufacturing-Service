@@ -27,7 +27,7 @@ export async function actionRegisterAccountToReregistrationSpan(formData: FormDa
 			department: formData.get("department"),
 		});
 
-		if (!parse.success) return resError(parse.error.message);
+		if (!parse.success) return resError("Some of the values are not valid.");
 
 		await recordAccountInRegistrationSpan(
 			parse.data.spanId,

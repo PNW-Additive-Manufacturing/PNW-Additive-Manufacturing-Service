@@ -1,7 +1,5 @@
-"use server";
-
 import { resError, resUnauthorized } from "@/app/api/APIResponse";
-import { serveOptionalSession } from "@/app/api/util/SessionHelper";
+import { serveRequiredSession } from "@/app/api/util/SessionHelper";
 import getConfig from "@/app/getConfig";
 import { AccountPermission } from "@/app/Types/Account/Account";
 import { RequestServe } from "@/app/Types/Request/RequestServe";
@@ -14,7 +12,7 @@ import "server-only";
 const appConfig = getConfig();
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
-    let accountJWT = await serveOptionalSession();
+    const accountJWT = await serveRequiredSession().catch(() => null);
     if (accountJWT == null) {
         // return NextResponse.json(resError("You must be signed in!"));
         return NextResponse.redirect(appConfig.joinHostURL("/user/login"));
@@ -65,8 +63,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     
     return new NextResponse(stream as any, {
         headers: {
-            "Content-Disposition": `attachment; filename="ams_request_receipt_${requestId}.pdf"`,
-            "content-type": "application/octet-stream"
+            "Content-Disposition": `attachment; filename="ams_request_receipt_${request.id}.pdf"`,
+            "content-type": "application/octet-stream",
+            "Cache-Control": "private, no-store"
         }
     });
 }

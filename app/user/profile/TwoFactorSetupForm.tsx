@@ -44,7 +44,7 @@ export default function TwoFactorSetupForm() {
 							className="mb-0"
 							disabled={true}
 							onClick={() =>
-								setTwoAuthSecret("FVHBMKIUCZKQ4I22")
+								setTwoAuthSecret(authenticator.generateSecret())
 							}>
 							Setup
 						</button>

@@ -1,12 +1,9 @@
 import "server-only";
 
 import { AccountPermission } from "@/app/Types/Account/Account";
-import getConfig from "@/app/getConfig";
-import * as jose from "jose";
-import { cookies } from "next/headers";
+import db from "@/app/api/Database";
 import { z } from "zod";
-
-const appConfig = getConfig();
+import { readSessionToken } from "./SessionToken";
 
 export interface SessionUser {
 	email: string;
@@ -28,38 +25,34 @@ export const SessionUserSchema = z.object({
 });
 
 /**
- * Reads and validates the session JWT from cookies
- * Returns parsed JWT payload or null if cookie doesn't exist/is invalid
+ * Reads the session cookie and checks it against the account it names.
+ *
+ * The token only proves who signed in. Role, ban flag and verified flag come from the
+ * database on every call, so a demotion, a ban or a deleted account takes effect at once
+ * instead of after the token's 7 days. A token whose session version is not the account's
+ * current one was ended by a sign out or a password change.
+ *
  * @internal Use serveSession, serveRequiredSession, or serveOptionalSession instead
  */
 async function readSessionCookie(): Promise<SessionUser | null> {
-	const cookie = cookies().get(appConfig.sessionCookie);
-	if (!cookie) return null;
+	const token = await readSessionToken();
+	if (!token) return null;
 
-	try {
-		const jwt = await jose.jwtVerify(
-			cookie.value,
-			new TextEncoder().encode(process.env.JWT_SECRET!)
-		);
+	const account = (await db`
+		SELECT firstname, lastname, permission, isemailverified, isbanned, sessionversion
+		FROM account WHERE email=${token.email}`).at(0);
+	if (!account) return null;
+	if ((account.sessionversion as number) !== token.sessionVersion) return null;
 
-		const parsedPayload = SessionUserSchema.safeParse(jwt.payload);
-		if (!parsedPayload.success) {
-			return null;
-		}
-
-		return {
-			email: parsedPayload.data.email as string,
-			permission: parsedPayload.data.permission as AccountPermission,
-			firstname: parsedPayload.data.firstname as string,
-			lastname: parsedPayload.data.lastname as string,
-			isemailverified: parsedPayload.data.isemailverified as boolean,
-			isBanned: parsedPayload.data.isbanned,
-			jwt_expire_date: new Date((jwt.payload.exp ?? 0) * 1000)
-		};
-	} catch (e: any) {
-		console.error("Invalid session token:", e.message);
-		return null;
-	}
+	return {
+		email: token.email,
+		permission: account.permission as AccountPermission,
+		firstname: account.firstname as string,
+		lastname: account.lastname as string,
+		isemailverified: account.isemailverified as boolean,
+		isBanned: account.isbanned as boolean,
+		jwt_expire_date: token.jwt_expire_date
+	};
 }
 
 /**

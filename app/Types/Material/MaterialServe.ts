@@ -1,6 +1,7 @@
 import db from "@/app/api/Database";
 import postgres from "postgres";
 import { Material, MaterialSchema } from "./Material";
+import { httpUrlOrUndefined } from "../Item";
 
 export default class MaterialServe {
 	public static fromSQLRow(row: postgres.Row): Material {
@@ -11,13 +12,21 @@ export default class MaterialServe {
 			icon: row.icon ?? undefined,
 			benefits: row.benefits ?? [],
 			cons: row.cons ?? [],
-			learnMoreURL: row.learnmoreurl ?? undefined,
+			learnMoreURL: httpUrlOrUndefined(row.learnmoreurl),
 		});
 	}
 
 	public static async queryAll(): Promise<Material[]> {
 		const rows = await db`SELECT * FROM Material ORDER BY ShortName ASC`;
-		return rows.map(MaterialServe.fromSQLRow);
+		// A row that does not match the schema is logged and skipped, so one bad row cannot take down every page.
+		return rows.flatMap((row) => {
+			try {
+				return [MaterialServe.fromSQLRow(row)];
+			} catch (error) {
+				console.error(`Skipping material "${row.shortname}", it does not match the schema:`, error);
+				return [];
+			}
+		});
 	}
 
 	public static async insert(material: Material): Promise<void> {

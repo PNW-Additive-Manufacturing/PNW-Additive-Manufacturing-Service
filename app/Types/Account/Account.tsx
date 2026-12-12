@@ -44,17 +44,24 @@ export function formatEmailWithoutDomain(accountEmail: string) {
 	return accountEmail.substring(0, accountEmail.indexOf("@"));
 }
 
-export const emailVerificationExpirationDurationInDays = 1;
+/**
+ * A link is valid for lifetimeInMinutes after it was created. The lifetime comes from the server
+ * config (EMAIL_VERIFICATION_EXPIRATION_MINUTES); it is a parameter because this file is also
+ * loaded by browser code, which cannot read the config.
+ */
 export function IsVerificationCodeExpired(
-	verification: AccountEmailVerification
+	verification: AccountEmailVerification,
+	lifetimeInMinutes: number
 ): boolean {
 	const expirationDate = new Date(
-		verification.createdAt.getTime() +
-		emailVerificationExpirationDurationInDays * 86400000
+		verification.createdAt.getTime() + lifetimeInMinutes * 60000
 	);
 
 	return Date.now() > expirationDate.getTime();
 }
+
+/** What the sign up form shows. "sent" is the answer in every case where nothing was wrong with the form. */
+export type SignupResult = { status: "idle" | "sent" | "error"; message: string };
 
 export function hasTwoStepAuthentication(
 	account: AccountWithTwoStepAuthentication | Account

@@ -1,4 +1,4 @@
-import { serveRequiredSession } from "@/app/api/util/SessionHelper";
+import { serveMaintainerSession } from "@/app/api/util/SessionHelper";
 import getConfig from "@/app/getConfig";
 import { AccountPermission } from "@/app/Types/Account/Account";
 import { makeQuotePDF, QuoteSchema } from "ams-pdf";
@@ -8,19 +8,26 @@ import "server-only";
 
 const appConfig = getConfig();
 
+const MAX_QUOTE_BODY_CHARACTERS = 200000;
+
 export async function POST(req: NextRequest): Promise<NextResponse> {
     try {
-        const accountJWT = await serveRequiredSession();
-        if (accountJWT.permission === AccountPermission.User) {
-            return NextResponse.redirect(appConfig.joinHostURL("/user/login"));
-        }
+        await serveMaintainerSession();
     } catch (error) {
         return NextResponse.redirect(appConfig.joinHostURL("/user/login"));
     }
 
     const content = await req.text();
 
-    const quote = QuoteSchema.parse(JSON.parse(content));
+    // A quote of 200 items is a few tens of kilobytes. Refuse anything far beyond that before parsing it.
+    if (content.length > MAX_QUOTE_BODY_CHARACTERS) return new NextResponse("The quote is too large.", { status: 413 });
+
+    let quote;
+    try {
+        quote = QuoteSchema.parse(JSON.parse(content));
+    } catch {
+        return new NextResponse("The quote is not valid.", { status: 400 });
+    }
 
     const generatedPDF = new MemoryStream();
 

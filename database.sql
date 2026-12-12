@@ -39,6 +39,8 @@ CREATE TABLE Account (
   TwoStepAuthSecret varchar(16),
   IsTwoStepAuthSecretVerified BOOLEAN NOT NULL DEFAULT FALSE,
   IsBanned BOOLEAN DEFAULT FALSE NOT NULL,
+  -- Raised on sign out and password change. A session token is valid only while it carries this value.
+  SessionVersion INT NOT NULL DEFAULT 0,
   CONSTRAINT TwoStepAuth_CHK CHECK (
     (TwoStepAuthSecret IS NULL AND IsTwoStepAuthSecretVerified = FALSE) OR
     (TwoStepAuthSecret IS NOT NULL)

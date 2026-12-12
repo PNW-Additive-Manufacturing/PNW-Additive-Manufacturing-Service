@@ -66,6 +66,7 @@ import classNames from "classnames";
 import { Figure } from "@/app/components/Figures";
 import ContainerNotification from "@/app/components/ContainerNotification";
 import { FaCaretDown, FaCheck } from "react-icons/fa";
+import { dollarsToCents } from "@/app/utils/MathUtils";
 
 export default function RequestEditor({
 	request,
@@ -490,7 +491,14 @@ function RequestSubmitQuoteForm({ request, costs }: { request: RequestWithParts,
 					id: "estimated-completion-date",
 					name: "Estimated Completion Date",
 					required: true
-				}
+				},
+				// A total of $0.00 marks the order as paid, so staff has to tick this on purpose.
+				...(dollarsToCents(costs.totalCost) === 0 ? [{
+					type: "checkbox",
+					id: "free-of-charge",
+					name: "This order is free of charge. It will be marked as paid.",
+					required: true
+				}] : [])
 			],
 			onSubmit: async (data) => {
 				data.set("requestId", request.id as any);

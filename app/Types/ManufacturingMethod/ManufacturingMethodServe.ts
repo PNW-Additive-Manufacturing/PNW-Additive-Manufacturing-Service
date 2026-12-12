@@ -1,6 +1,7 @@
 import db from "@/app/api/Database";
 import postgres from "postgres";
 import { ManufacturingMethod, ManufacturingMethodSchema } from "./ManufacturingMethod";
+import { httpUrlOrUndefined } from "../Item";
 
 export default class ManufacturingMethodServe {
 	public static fromSQLRow(row: postgres.Row): ManufacturingMethod {
@@ -11,7 +12,7 @@ export default class ManufacturingMethodServe {
 			icon: row.icon ?? undefined,
 			benefits: row.benefits ?? [],
 			cons: row.cons ?? [],
-			learnMoreURL: row.learnmoreurl ?? undefined,
+			learnMoreURL: httpUrlOrUndefined(row.learnmoreurl),
 			company: row.company ?? undefined,
 			unit: row.unit ?? "g",
 		});
@@ -19,7 +20,15 @@ export default class ManufacturingMethodServe {
 
 	public static async queryAll(): Promise<ManufacturingMethod[]> {
 		const rows = await db`SELECT * FROM ManufacturingMethod ORDER BY ShortName ASC`;
-		return rows.map(ManufacturingMethodServe.fromSQLRow);
+		// A row that does not match the schema is logged and skipped, so one bad row cannot take down every page.
+		return rows.flatMap((row) => {
+			try {
+				return [ManufacturingMethodServe.fromSQLRow(row)];
+			} catch (error) {
+				console.error(`Skipping manufacturing method "${row.shortname}", it does not match the schema:`, error);
+				return [];
+			}
+		});
 	}
 
 	public static async insert(method: Omit<ManufacturingMethod, never>): Promise<void> {

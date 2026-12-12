@@ -1,5 +1,3 @@
-"use server";
-
 import HorizontalWrap from "../components/HorizontalWrap";
 import FilamentServe from "../Types/Filament/FilamentServe";
 import { queryActiveRegistrationSpan } from "../Types/RegistrationSpan/RegistrationSpanServe";

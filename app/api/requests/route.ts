@@ -1,22 +1,21 @@
-"use server";
-
 import * as APIResponse from "@/app/api/APIResponse";
 import { AccountPermission } from "@/app/Types/Account/Account";
 import { RequestServe } from "@/app/Types/Request/RequestServe";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { serveOptionalSession } from "../util/SessionHelper";
+import { serveRequiredSession } from "../util/SessionHelper";
 
 const requestQuerySchema = z.object({
 	accountEmail: z.string().email().optional(),
 	requestedAfter: z.date().optional(),
 	includeFulfilled: z.boolean().default(false),
-	requestsPerPage: z.number().int().default(10),
-	page: z.number().int().default(1)
+	requestsPerPage: z.number().int().min(1).max(100).default(10),
+	page: z.number().int().min(1).max(100000).default(1)
 });
 export async function POST(request: NextRequest): Promise<NextResponse> {
-	const JWT = await serveOptionalSession();
-	if (JWT === null) throw new Error("JWT not found");
+	// Refuses a missing, ended or banned session.
+	const JWT = await serveRequiredSession().catch(() => null);
+	if (JWT === null) return new NextResponse(JSON.stringify(APIResponse.resUnauthorized()), { status: 401 });
 
 	const queryData = requestQuerySchema.safeParse(await request.json());
 	if (!queryData.success)

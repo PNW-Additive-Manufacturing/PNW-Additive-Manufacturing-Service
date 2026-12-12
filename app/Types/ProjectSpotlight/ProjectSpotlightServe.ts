@@ -1,12 +1,21 @@
 // @ts-nocheck
 
 import db from "@/app/api/Database";
-import { getProjectShowcaseImagePath } from "@/app/files";
+import { getProjectShowcaseAttachmentPath, getProjectShowcaseImagePath } from "@/app/files";
 import fs from "fs";
 import DOMPurify from "isomorphic-dompurify";
 import path from "path";
 import postgres from "postgres";
 import { ProjectSpotlight, ProjectSpotlightAttachment, ProjectSpotlightWithAttachments } from "./ProjectSpotlight";
+
+const MAX_SHOWCASE_IMAGE_BYTES = 10000000;
+
+/** True when the bytes start like a JPEG, PNG, GIF or WebP file. */
+function looksLikeImage(bytes: Buffer): boolean {
+    const hex = bytes.subarray(0, 12).toString("hex");
+    return hex.startsWith("ffd8ff") || hex.startsWith("89504e470d0a1a0a") || hex.startsWith("47494638")
+        || (hex.startsWith("52494646") && hex.slice(16, 24) === "57454250");
+}
 
 export default class ProjectSpotlightServe
 {
@@ -81,6 +90,10 @@ export default class ProjectSpotlightServe
             if (image != undefined)
             {
                 const buffer = Buffer.from(await image.arrayBuffer());
+
+                // The file is served to every visitor as an image, so it must be one.
+                if (!looksLikeImage(buffer)) throw new Error("The image must be a JPEG, PNG, WebP or GIF file.");
+                if (buffer.length > MAX_SHOWCASE_IMAGE_BYTES) throw new Error("The image can be at most 10 MB.");
     
                 const imagePath = getProjectShowcaseImagePath(projectId);
     
@@ -97,10 +110,18 @@ export default class ProjectSpotlightServe
     {
         await db.begin(async transaction => {
 
+            // Collect the attachment ids first: the delete below removes their rows by cascade,
+            // and their files would otherwise stay on disk and stay downloadable for good.
+            const attachments = await transaction`SELECT Id FROM ProjectSpotlightAttachment WHERE ProjectId=${projectId}`;
+
             await transaction`DELETE FROM ProjectSpotlight WHERE Id=${projectId}`;
-            
-            const imagePath = getProjectShowcaseImagePath(projectId);
-            fs.rmSync(imagePath);
+
+            // force: a showcase posted without an image has no file, and that must not stop the delete.
+            fs.rmSync(getProjectShowcaseImagePath(projectId), { force: true });
+            for (const attachment of attachments)
+            {
+                fs.rmSync(getProjectShowcaseAttachmentPath(attachment.id as string), { force: true });
+            }
 
         });
     }
@@ -108,6 +129,12 @@ export default class ProjectSpotlightServe
     // We do not supporting changing the image at the moment.
     public static async editProjectShowcase(project: Omit<Partial<ProjectSpotlight>, "hasImage">)
     {
+        // The create path sanitizes these three fields. The edit path must do the same.
+        for (const field of ["title", "description", "author"])
+        {
+            if (typeof project[field] === "string") project[field] = DOMPurify.sanitize(project[field]);
+        }
+
         await db.begin(async transaction => {
 
             const keys = (Object.entries(project)

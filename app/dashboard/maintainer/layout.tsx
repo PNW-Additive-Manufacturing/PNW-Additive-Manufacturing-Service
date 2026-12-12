@@ -1,7 +1,12 @@
 import HorizontalWrap from '@/app/components/HorizontalWrap';
+import { requireStaffPage } from '@/app/api/util/PageGuards';
 import checkDiskSpace from 'check-disk-space';
 
 export default async function MaintainerLayout({ children }: { children: React.ReactNode; }) {
+	// Every page below also checks for itself: a layout alone is not a guard. This one only keeps
+	// the storage figures below from being rendered for visitors who are not staff.
+	await requireStaffPage();
+
 	// Popup any site-critical issues on every page of the maintainer dashboard.
 	// This could include low-storage, or domain expiration status? We shall see.
 

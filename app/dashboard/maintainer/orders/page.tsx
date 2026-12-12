@@ -1,9 +1,10 @@
-"use server";
-
+import { requireStaffPage } from "@/app/api/util/PageGuards";
 import HorizontalWrap from "@/app/components/HorizontalWrap";
 import RequestsTable from "@/app/components/RequestsTable";
 
 export default async function Maintainer({ params }: { params: any }) {
+	await requireStaffPage();
+
 	return (
 		<>
 			<HorizontalWrap className="py-8 flex flex-col gap-4">

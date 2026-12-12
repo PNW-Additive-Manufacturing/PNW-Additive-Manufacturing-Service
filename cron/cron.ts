@@ -178,7 +178,7 @@ const analyzeModelsTask = cron.schedule("*/30 * * * * *", async () => {
 	}
 });
 
-// Run at midnight every day.
+// Run every minute, purging up to 100 expired models each time, so a backlog clears quickly.
 const deletePurgedTask = cron.schedule("* * * * *", async () => {
 
 	try
@@ -214,7 +214,7 @@ const deletePurgedTask = cron.schedule("* * * * *", async () => {
 
 async function queryModelsPendingPurge()
 {
-	return await sql`SELECT m.Id, m.Name, m.OwnerEmail FROM Model m WHERE NOW() > m.UploadedAt + ${modelLifespan + ' days'}::interval LIMIT 100`;
+	return await sql`SELECT m.Id, m.Name, m.OwnerEmail FROM Model m WHERE m.IsPurged = false AND NOW() > m.UploadedAt + ${modelLifespan + ' days'}::interval ORDER BY m.UploadedAt LIMIT 100`;
 }
 
 async function queryUnAnalyzedModel()

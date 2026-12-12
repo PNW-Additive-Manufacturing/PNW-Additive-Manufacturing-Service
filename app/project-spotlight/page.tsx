@@ -1,5 +1,3 @@
-"use server";
-
 import ProjectSpotlightServe from "../Types/ProjectSpotlight/ProjectSpotlightServe";
 import { serveOptionalSession } from "../api/util/SessionHelper";
 import HorizontalWrap from "../components/HorizontalWrap";

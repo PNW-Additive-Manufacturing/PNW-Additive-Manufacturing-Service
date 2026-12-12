@@ -1,13 +1,11 @@
-"use server";
-
 import getConfig from "@/app/getConfig";
 import { WalletTransaction } from "@/app/Types/Account/Wallet";
 import { RequestEmail, RequestWithParts } from "@/app/Types/Request/Request";
 import { RequestServe } from "@/app/Types/Request/RequestServe";
 import { randomUUID } from "crypto";
+import type { Readable } from "stream";
 import DOMPurify from "isomorphic-dompurify";
 import nodemailer from "nodemailer";
-import Mail from "nodemailer/lib/mailer";
 import SMTPTransport from "nodemailer/lib/smtp-transport";
 import "server-only";
 import { formateDate, formateDateWithTime } from "./Constants";
@@ -19,6 +17,9 @@ const envConfig = getConfig();
 const transportOptions: SMTPTransport.Options = {
 	host: envConfig.email.host,
 	port: 587,
+	// Refuse to send the password and the mail when the server offers no encryption.
+	// Set EMAIL_REQUIRE_TLS=false only for a local test mail server that has no TLS.
+	requireTLS: process.env.EMAIL_REQUIRE_TLS !== "false",
 	auth: {
 		user: envConfig.email.user,
 		pass: envConfig.email.password
@@ -62,14 +63,21 @@ export async function sendRequestEmail(emailKind: RequestEmail["kind"], request:
 	}
 }
 
-export async function sendEmail(to: string, subject: string, html: string, attachments?: Mail.Attachment[]) {
+/**
+ * An attachment is a name and the bytes themselves. A path or a URL is not accepted, because
+ * the mailer would read that file or fetch that address on the server.
+ */
+export type EmailAttachment = { filename: string; content: Buffer | Readable };
+
+export async function sendEmail(to: string, subject: string, html: string, attachments?: EmailAttachment[]) {
 	try {
 		const sessionInfo = await transporter.sendMail({
 			from: `Additive Manufacturing Lab of PNW <${envConfig.email.user}>`,
 			to,
 			subject,
 			html,
-			attachments
+			// Copy only the two fields, so no other mailer option (path, href, raw) can get through.
+			attachments: attachments?.map((a) => ({ filename: a.filename, content: a.content }))
 		});
 		return sessionInfo.messageId;
 	} catch (error) {
@@ -113,6 +121,28 @@ export async function sendVerificationEmail(
 	}
 }
 
+/**
+ * Sent to an address that already has a verified account when someone tries to sign up with it.
+ * It says nothing about who tried, because that text comes from a stranger.
+ * Does not throw - logs error and returns false on failure
+ */
+export async function sendAccountExistsEmail(email: string): Promise<boolean> {
+	try {
+		await sendEmail(
+			email,
+			"Sign in to your account - PNW Additive Manufacturing Lab",
+			await accountExistsTemplate(`${envConfig.hostURL}/user/login`, `${envConfig.hostURL}/user/forgot-password`)
+		);
+		return true;
+	} catch (error) {
+		console.error(
+			`[MAIL ERROR] Failed to send account notice to ${email}:`,
+			error instanceof Error ? error.message : error
+		);
+		return false;
+	}
+}
+
 export async function emailTemplate(content: string) {
 	return `
 		<div style="font-family:inherit;background-color:rgb(248,248,248);padding:1.5rem;border-radius:12px;color:rgb(64,64,64);">
@@ -152,6 +182,9 @@ export async function verifyEmailTemplate(verifyUrl: string) {
 		<p style="font-family: inherit; color: rgb(64, 64, 64); font-size: medium;">
 			To complete your registration, please verify your email address by clicking the button below.
 		</p>
+		<p style="font-family: inherit; color: rgb(64, 64, 64); font-size: medium;">
+			If you did not try to create an account, ignore this email.
+		</p>
 		<a href=${verifyUrl} target="_blank" style="font-family: inherit; text-decoration:none;">
 			<button style="font-family: inherit; text-decoration: none; border-radius: 5px; padding: 1rem 1.2rem 1rem 1.2rem; padding-top: 12px; padding-bottom: 12px; display: block; margin-bottom: 0px; outline: none; border: none; background-color: #2b2b2b; color: white; font-size: large; font-weight: 500; text-wrap: nowrap; width: auto; font-size: small;">Verify Email</button>
 		</a>
@@ -166,6 +199,20 @@ export async function passwordResetTemplate(passwordResetUrl: string) {
 		<a href=${passwordResetUrl} target="_blank" style="font-family: inherit; text-decoration:none;">
 			<button style="font-family: inherit; text-decoration: none; border-radius: 5px; padding: 1rem 1.2rem 1rem 1.2rem; padding-top: 12px; padding-bottom: 12px; display: block; margin-bottom: 0px; outline: none; border: none; background-color: #2b2b2b; color: white; font-size: large; font-weight: 500; text-wrap: nowrap; width: auto; font-size: small;">Reset Password</button>
 		</a>
+	`);
+}
+
+export async function accountExistsTemplate(signInUrl: string, resetPasswordUrl: string) {
+	return emailTemplate(`
+		<p style="font-family: inherit; color: rgb(64, 64, 64); font-size: medium;">
+			Someone tried to create an account with this email. If it was you, sign in or reset your password.
+		</p>
+		<a href="${DOMPurify.sanitize(signInUrl)}" target="_blank" style="font-family: inherit; text-decoration:none; height: fit-content; width: fit-content; display: block;">
+			<button style="font-family: inherit; text-decoration: none; border-radius: 5px; padding: 1rem 1.2rem 1rem 1.2rem; padding-top: 12px; padding-bottom: 12px; display: block; margin-bottom: 0px; outline: none; border: none; background-color: #2b2b2b; color: white; font-size: large; font-weight: 500; text-wrap: nowrap; width: auto; font-size: small;">Sign In</button>
+		</a>
+		<p style="font-family: inherit; color: rgb(64, 64, 64); font-size: medium;">
+			Forgot your password? <a href="${DOMPurify.sanitize(resetPasswordUrl)}" target="_blank">Reset it here</a>. If it was not you, you can ignore this email.
+		</p>
 	`);
 }
 
@@ -227,7 +274,7 @@ export async function requestCompletedHTML(request: RequestWithParts, trackingId
 export async function maintainerRequestReceived(request: RequestWithParts) {
 	return emailTemplate(`
 		<p style="font-family: inherit; color: rgb(64, 64, 64); font-size: medium;">
-			${request.firstName} ${request.lastName} has submitted a new request for ${request.name}${request.needBy && ` expected by ${formateDateWithTime(request.needBy)}`}.
+			${DOMPurify.sanitize(request.firstName)} ${DOMPurify.sanitize(request.lastName)} has submitted a new request for ${DOMPurify.sanitize(request.name)}${request.needBy ? ` expected by ${formateDateWithTime(request.needBy)}` : ""}.
 		</p>
 		<a href=${`${envConfig.hostURL}/dashboard/maintainer/orders/${request.id}`} target="_blank" style="font-family: inherit; text-decoration:none; height: fit-content; width: fit-content; display: block;">
 			<button style="font-family: inherit; text-decoration: none; border-radius: 5px; padding: 1rem 1.2rem 1rem 1.2rem; padding-top: 12px; padding-bottom: 12px; display: block; margin-bottom: 0px; outline: none; border: none; background-color: #2b2b2b; color: white; font-size: large; font-weight: 500; text-wrap: nowrap; width: auto; font-size: small;">Manage Request</button>
@@ -240,7 +287,7 @@ export async function formatPartFlagged(requestId: number, message: string) {
 			A PNW3D staff member has identified an issue with your model.
 		</p>
 		<p style="font-family: inherit; color: rgb(64, 64, 64); font-size: medium;">
-			Message from PNW3D Staff: ${message}
+			Message from PNW3D Staff: ${DOMPurify.sanitize(message)}
 		</p>
 		<a href=${`${envConfig.hostURL}/dashboard/user/${requestId}`} target="_blank" style="font-family: inherit; text-decoration:none; height: fit-content; width: fit-content; display: block;">
 			<button style="font-family: inherit; text-decoration: none; border-radius: 5px; padding: 1rem 1.2rem 1rem 1.2rem; padding-top: 12px; padding-bottom: 12px; display: block; margin-bottom: 0px; outline: none; border: none; background-color: #2b2b2b; color: white; font-size: large; font-weight: 500; text-wrap: nowrap; width: auto; font-size: small;">View Issues</button>

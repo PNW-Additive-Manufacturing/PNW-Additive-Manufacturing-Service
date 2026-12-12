@@ -11,6 +11,13 @@ function getProcessEnvironmentVariable(variableName: string): string {
 	return variable!;
 }
 
+function positiveIntegerFromEnvironment(variableName: string, defaultValue: number): number {
+	const text = process.env[variableName];
+	if (text == null) return defaultValue;
+	const value = Number.parseInt(text);
+	return Number.isInteger(value) && value > 0 ? value : defaultValue;
+}
+
 const environmentSchema = z.literal("development").or(z.literal("production"));
 
 export default function getConfig() {
@@ -38,7 +45,19 @@ export default function getConfig() {
 	const accountPasswordResetExpiration = process.env["ACCOUNT_PASSWORD_RESET_EXPIRATION"] == null ? 30 : Number.parseInt(process.env["ACCOUNT_PASSWORD_RESET_EXPIRATION"]);
 
 	// The amount of time in minutes until an email verification code should expire!
-	const emailVerificationExpirationMinutes = process.env["EMAIL_VERIFICATION_EXPIRATION_MINUTES"] == null ? 60 : Number.parseInt(process.env["EMAIL_VERIFICATION_EXPIRATION_MINUTES"]);
+	const emailVerificationExpirationMinutes = positiveIntegerFromEnvironment("EMAIL_VERIFICATION_EXPIRATION_MINUTES", 60);
+
+	// How many reverse proxies in front of the app add their own entry to X-Forwarded-For.
+	// 1 for Coolify/Traefik. 0 means no trusted proxy: the header is ignored.
+	const trustedProxyHopsText = process.env["TRUSTED_PROXY_HOPS"];
+	const trustedProxyHopsParsed = trustedProxyHopsText == null ? 1 : Number.parseInt(trustedProxyHopsText);
+	const trustedProxyHops = Number.isInteger(trustedProxyHopsParsed) && trustedProxyHopsParsed >= 0 ? trustedProxyHopsParsed : 1;
+
+	// Failed sign ins allowed per client address in 15 minutes.
+	const loginIpMaxFailures = positiveIntegerFromEnvironment("LOGIN_IP_MAX_FAILURES", 30);
+
+	// Sign up requests, and password reset requests, allowed per client address in an hour.
+	const mailRequestsPerIpPerHour = positiveIntegerFromEnvironment("MAIL_REQUESTS_PER_IP_PER_HOUR", 10);
 
 	// Session cookie secure flag - true in production, false in development
 	const sessionCookieSecure = parsedEnvironment.data === "production";
@@ -63,6 +82,9 @@ export default function getConfig() {
 		},
 		accountPasswordResetExpiration,
 		emailVerificationExpirationMinutes,
+		trustedProxyHops,
+		loginIpMaxFailures,
+		mailRequestsPerIpPerHour,
 		sessionCookieSecure
 	};
 }

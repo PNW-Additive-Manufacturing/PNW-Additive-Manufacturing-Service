@@ -1,13 +1,11 @@
 import { queryAccountReregistration } from "@/app/Types/RegistrationSpan/RegistrationSpanServe";
-import { serveOptionalSession } from "@/app/api/util/SessionHelper";
+import { requireSessionPage } from "@/app/api/util/PageGuards";
 import HorizontalWrap from "@/app/components/HorizontalWrap";
-import { redirect } from "next/navigation";
 import Reregistration from "../Reregistration";
 
 export default async function Page({ params: { id } }: { params: Record<string, string> }) {
 
-    const JWT = await serveOptionalSession();
-    if (JWT === null) redirect("/");
+    const JWT = await requireSessionPage();
 
     const spanAccountEntry = await queryAccountReregistration(id, JWT.email);
 

@@ -1,4 +1,5 @@
-"use server";
+// Not a server action file: "use server" would make every export callable by any browser.
+import "server-only";
 
 import { env } from "process";
 

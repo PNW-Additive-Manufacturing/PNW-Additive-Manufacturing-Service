@@ -1,6 +1,7 @@
 import db from "@/app/api/Database";
 import postgres from "postgres";
 import Filament, { FilamentSchema } from "./Filament";
+import { httpUrlOrUndefined } from "../Item";
 
 const filamentSelectColumns = `
 	f.id, f.instock, f.isarchived, f.details, f.colorname, f.monocolor, f.dicolora, f.dicolorb,
@@ -14,6 +15,19 @@ const filamentSelectColumns = `
 `;
 
 export default class FilamentServe {
+	/**
+	 * Like fromSQLRow, but a row that does not pass the schema is logged and skipped (undefined)
+	 * instead of throwing, so one bad row cannot take down every page that lists filaments.
+	 */
+	public static tryFromSQLRow(row: postgres.Row): Filament | undefined {
+		try {
+			return FilamentServe.fromSQLRow(row);
+		} catch (error) {
+			console.error(`Skipping filament #${row?.id}, it does not match the schema:`, error);
+			return undefined;
+		}
+	}
+
 	public static fromSQLRow(row: postgres.Row): Filament {
 		if (row == undefined)
 			throw new TypeError("Filament data is undefined!");
@@ -34,7 +48,7 @@ export default class FilamentServe {
 				icon: row.mat_icon ?? undefined,
 				benefits: row.mat_benefits ?? [],
 				cons: row.mat_cons ?? [],
-				learnMoreURL: row.mat_learnmoreurl ?? undefined,
+				learnMoreURL: httpUrlOrUndefined(row.mat_learnmoreurl),
 			},
 			manufacturingMethod: {
 				shortName: row.method_shortname,
@@ -43,7 +57,7 @@ export default class FilamentServe {
 				icon: row.method_icon ?? undefined,
 				benefits: row.method_benefits ?? [],
 				cons: row.method_cons ?? [],
-				learnMoreURL: row.method_learnmoreurl ?? undefined,
+				learnMoreURL: httpUrlOrUndefined(row.method_learnmoreurl),
 				company: row.method_company ?? undefined,
 				unit: row.method_unit ?? "g",
 			},
@@ -71,7 +85,7 @@ export default class FilamentServe {
 		`;
 		const row = query.at(0);
 		if (row == undefined) return;
-		return FilamentServe.fromSQLRow(row);
+		return FilamentServe.tryFromSQLRow(row);
 	}
 
 	public static async queryByIds(
@@ -85,7 +99,7 @@ export default class FilamentServe {
 			JOIN ManufacturingMethod mm ON f.ManufacturingMethodShortName = mm.ShortName
 			WHERE f.Id IN ${db(filamentIds)}
 		`;
-		return query.map((row) => FilamentServe.fromSQLRow(row));
+		return query.flatMap((row) => FilamentServe.tryFromSQLRow(row) ?? []);
 	}
 
 	public static async queryByColorAndMaterial(
@@ -104,7 +118,7 @@ export default class FilamentServe {
 		`;
 		const row = query.at(0);
 		if (row == undefined) return;
-		return FilamentServe.fromSQLRow(row);
+		return FilamentServe.tryFromSQLRow(row);
 	}
 
 	public static async queryAll(options?: { includeArchived?: boolean }): Promise<Filament[]> {
@@ -117,7 +131,7 @@ export default class FilamentServe {
 			WHERE (${includeArchived} OR f.IsArchived = FALSE)
 			ORDER BY f.Id ASC
 		`;
-		return query.map((row) => FilamentServe.fromSQLRow(row));
+		return query.flatMap((row) => FilamentServe.tryFromSQLRow(row) ?? []);
 	}
 
 	public static async countReferencingParts(filamentId: number): Promise<number> {

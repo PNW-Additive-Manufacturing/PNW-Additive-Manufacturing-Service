@@ -71,7 +71,6 @@ import HiddenInput from "@/app/components/HiddenInput";
 import { RequestOverview } from "../../../components/RequestOverview";
 import { closingTime, isOpen } from "@/app/components/LocalSchedule";
 import { addMinutes } from "@/app/utils/TimeUtils";
-import { jsPDF } from "jspdf";
 import { FaBox, FaCheck, FaRegFilePdf } from "react-icons/fa";
 import Account from "@/app/Types/Account/Account";
 import { DownloadItemizedReceipt, ItemizedPartTable, RequestTotals } from "@/app/components/Request/Pricing";
@@ -83,7 +82,6 @@ import classNames from "classnames";
 import ContainerNotification from "@/app/components/ContainerNotification";
 
 export function createRequestTimelineOptions(request: RequestWithParts) {
-	console.log(request);
 	return [
 		{
 			title: "Requested",

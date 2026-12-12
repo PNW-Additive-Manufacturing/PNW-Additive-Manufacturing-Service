@@ -2,10 +2,13 @@
 
 import db from "@/app/api/Database";
 import { SwatchConfigurationSchema } from "@/app/components/Swatch";
+import { HttpUrlSchema } from "@/app/Types/Item";
 import { AccountPermission } from "@/app/Types/Account/Account";
 import AccountServe from "@/app/Types/Account/AccountServe";
 import FilamentServe from "@/app/Types/Filament/FilamentServe";
+import { ManufacturingMethodSchema } from "@/app/Types/ManufacturingMethod/ManufacturingMethod";
 import ManufacturingMethodServe from "@/app/Types/ManufacturingMethod/ManufacturingMethodServe";
+import { MaterialSchema } from "@/app/Types/Material/Material";
 import MaterialServe from "@/app/Types/Material/MaterialServe";
 import { isAllComplete, isRefunded, PartStatus } from "@/app/Types/Part/Part";
 import PartServe from "@/app/Types/Part/PartServe";
@@ -26,32 +29,83 @@ import {
     sendEmail,
     sendRequestEmail
 } from "../util/Mail";
-import { serveOptionalSession } from "../util/SessionHelper";
+import { serveMaintainerSession } from "../util/SessionHelper";
+
+/**
+ * Every export of a "use server" file is a public endpoint: anyone can call it with a
+ * POST, whichever page imports it. So each exported function checks the caller itself,
+ * as its first statement. Returns the session of a maintainer or admin, or null.
+ */
+async function staffSession() {
+	try {
+		return await serveMaintainerSession();
+	} catch {
+		return null;
+	}
+}
+
+const NO_ACCESS = "You do not have access to this resource!";
+const INVALID_INPUT = "Some of the values are not valid.";
+
+/**
+ * Database and file system errors name tables, constraints and server paths, so their text
+ * never goes to the browser. The detail is logged here, and the caller gets a fixed message.
+ */
+function failed(context: string, error: unknown, message: string): string {
+	console.error(`[maintainer] ${context}`, error);
+	return message;
+}
+
+/** True for a foreign key violation: the row is still referenced by another table. */
+function isStillInUse(error: unknown): boolean {
+	return (error as { code?: string } | null)?.code === "23503";
+}
+
+// Money limits. They are bounds of sanity, not pricing policy: no single part or fee of the
+// lab comes near them, and they keep NaN, Infinity and negative numbers out of the totals.
+const MAX_PART_PRICE_IN_DOLLARS = 10000;
+const MAX_FEE_IN_DOLLARS = 10000;
+// A lead time beyond a year is a typing error, and very large values break the date math in the order wizard.
+const MAX_LEAD_TIME_IN_DAYS = 365;
+// A colour is a hex value or a plain colour name. Anything else could carry extra CSS into every page that shows the swatch.
+const COLOR_PATTERN = /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{1,20})$/;
+
+/** Shared checks for the numbers and colours of a filament. Returns an error text, or null when all is well. */
+function filamentInputError(costInDollars: number, leadTimeInDays: number, colors: (string | undefined)[]): string | null {
+	if (costInDollars < 0 || costInDollars > MAX_PART_PRICE_IN_DOLLARS) return "The cost is out of range.";
+	if (leadTimeInDays < 0 || leadTimeInDays > MAX_LEAD_TIME_IN_DAYS) return "The lead time must be from 0 to 365 days.";
+	if (colors.some((color) => color !== undefined && !COLOR_PATTERN.test(color))) return "A colour must be a hex value such as #1a2b3c.";
+	return null;
+}
 
 const setPartPriceSchema = z.object({
 	requestId: z.coerce.number().int(),
-	priceInDollars: z.coerce.number().min(0)
+	priceInDollars: z.coerce.number().finite().min(0).max(MAX_PART_PRICE_IN_DOLLARS)
 });
 export async function setPartPrice(
 	prevState: string,
 	data: FormData
 ): Promise<string> {
+	if (!(await staffSession())) return NO_ACCESS;
+
 	const parsedData = setPartPriceSchema.safeParse({
 		requestId: data.get("requestId"),
 		priceInDollars: data.get("priceInDollars")
 	});
-	if (!parsedData.success) return `Schema Failed: ${parsedData.error}`;
+	if (!parsedData.success) return failed("setPartPrice input", parsedData.error, INVALID_INPUT);
 
 	try {
 		await db`UPDATE part SET pricecents=${dollarsToCents(parsedData.data.priceInDollars)} WHERE id=${parsedData.data.requestId}`;
 	} catch (err) {
-		return "An issue occurred updating the database!";
+		return failed("setPartPrice", err, "An issue occurred updating the database!");
 	}
 	revalidatePath("/dashboard/maintainer/orders");
 	return "";
 }
 
 export async function setQuote(prevState: undefined, data: FormData): Promise<APIData<{}>> {
+	if (!(await staffSession())) return resUnauthorized();
+
 	const requestId = data.has("requestId")
 		? Number.parseInt(data.get("requestId") as string)
 		: null;
@@ -72,8 +126,20 @@ export async function setQuote(prevState: undefined, data: FormData): Promise<AP
 	if (parts.length == 0) return resError("Request has zero parts");
 
 
-	const costs = calculateTotalCost(request, Number.parseFloat(data.get("cost_fees") as string));
+	// The fee comes from the browser. A negative fee used to push the total to zero (which
+	// marks the order paid) or below zero (which turned "pay" into a wallet credit).
+	const parsedFees = z.coerce.number().finite().min(0).max(MAX_FEE_IN_DOLLARS).safeParse(data.get("cost_fees") ?? 0);
+	if (!parsedFees.success) return resError("Fees must be a number from 0 up.");
+
+	const costs = calculateTotalCost(request, parsedFees.data);
+	if (!Number.isFinite(costs.totalCost) || costs.totalCost < 0) return resError("The total of a quote cannot be below zero.");
 	const priceInCents = dollarsToCents(costs.totalCost);
+
+	// A zero total marks the order paid without any payment, so staff must ask for it on purpose.
+	// A bad price or fee that happens to add up to zero is refused instead of giving free printing.
+	const isFreeOfCharge = data.get("free-of-charge") != null && data.get("free-of-charge") !== "false";
+	if (priceInCents == 0 && !isFreeOfCharge)
+		return resError("This quote totals $0.00. Confirm that the order is free of charge to submit it.");
 
 	console.log(costs);
 
@@ -87,7 +153,7 @@ export async function setQuote(prevState: undefined, data: FormData): Promise<AP
 		return resError("An exception occurred updating database.");
 	}
 
-	// If the total-cost is zero, we are going to automatically assume it was "paid for"!
+	// A free order (confirmed by staff above) needs no payment, so it is marked as paid.
 	if (priceInCents == 0) await RequestServe.setAsPaid(request.id);
 
 	// Lazy method of updating fields of quote property on Request.
@@ -111,6 +177,8 @@ export async function setQuote(prevState: undefined, data: FormData): Promise<AP
 }
 
 export async function getOrders(): Promise<Request[]> {
+	if (!(await staffSession())) return [];
+
 	return await RequestServe.fetchAll();
 }
 
@@ -118,11 +186,19 @@ export async function setPartPrinter(
 	prevState: string,
 	data: FormData
 ): Promise<string> {
-	var partId = data.get("part_id") as string;
-	var printerName = data.get("printer_name") as string;
+	if (!(await staffSession())) return NO_ACCESS;
 
-	let result = await db`update part set AssignedPrinterName=${printerName == "unassigned" ? null : printerName
-		} where id=${partId} returning id`;
+	const parsedPartId = z.coerce.number().int().safeParse(data.get("part_id"));
+	const printerName = data.get("printer_name");
+	if (!parsedPartId.success || typeof printerName !== "string" || printerName.length > 100) return "Invalid part or printer.";
+
+	let result;
+	try {
+		result = await db`update part set AssignedPrinterName=${printerName == "unassigned" ? null : printerName
+			} where id=${parsedPartId.data} returning id`;
+	} catch (e) {
+		return failed("setPartPrinter", e, "The printer could not be assigned.");
+	}
 
 	if (result.count == 0) return "No part found";
 
@@ -131,14 +207,16 @@ export async function setPartPrinter(
 
 const revokePartSchema = z.object({
 	partId: z.coerce.number().int(),
-	reasonForRevoke: z.string().nullable()
+	reasonForRevoke: z.string().max(2000).nullable()
 });
 export async function revokePart(data: FormData): Promise<APIData<{ emailSent: boolean }>> {
+	if (!(await staffSession())) return resUnauthorized();
+
 	const parsedData = revokePartSchema.safeParse({
 		partId: data.get("partId"),
 		reasonForRevoke: data.get("reasonForRevoke")
 	});
-	if (!parsedData.success) return resError(`Schema Failed: ${parsedData.error}`);
+	if (!parsedData.success) return resError(failed("revokePart input", parsedData.error, INVALID_INPUT));
 
 	const queriedPart = await PartServe.queryById(parsedData.data.partId);
 
@@ -183,14 +261,16 @@ export async function revokePart(data: FormData): Promise<APIData<{ emailSent: b
 const modifyPartSchema = z.object({
 	partId: z.coerce.number().int(),
 	status: z.nativeEnum(PartStatus).optional().nullable(),
-	costInDollars: z.coerce.number().optional().nullable(),
+	costInDollars: z.coerce.number().finite().min(0).max(MAX_PART_PRICE_IN_DOLLARS).optional().nullable(),
 	reasonForRefund: z.string().optional().nullable(),
-	refundQuantity: z.coerce.number().int().optional().nullable(),
+	refundQuantity: z.coerce.number().int().min(1).optional().nullable(),
 	supplementedMaterial: z.string().optional().nullable(),
 	supplementedColor: z.string().optional().nullable(),
 	supplementReason: z.string().optional().nullable()
 });
 export async function modifyPart(data: FormData): Promise<APIData<{}>> {
+	if (!(await staffSession())) return resUnauthorized();
+
 	console.log(data);
 	const parsedData = modifyPartSchema.safeParse({
 		partId: data.get("partId"),
@@ -203,7 +283,7 @@ export async function modifyPart(data: FormData): Promise<APIData<{}>> {
 		supplementReason: data.get("supplement-reason")
 	});
 
-	if (!parsedData.success) return resError(`Schema Failed: ${parsedData.error}`);
+	if (!parsedData.success) return resError(failed("modifyPart input", parsedData.error, INVALID_INPUT));
 
 	const previousPart = await PartServe.queryById(parsedData.data.partId);
 	if (previousPart == undefined) return resError("Part does not exist!");
@@ -254,6 +334,9 @@ export async function modifyPart(data: FormData): Promise<APIData<{}>> {
 			}
 			if (!isPaid(partRequest)) {
 				return resError("Schema Error: Part cannot be refunded without request being paid!");
+			}
+			if (parsedData.data.refundQuantity! > previousPart.quantity) {
+				return resError("Schema Error: Cannot refund more than the quantity ordered!");
 			}
 
 			const refundTotalInDollars =
@@ -333,9 +416,17 @@ export async function setRequestFulfilled(
 	requestId: string,
 	isfulfilled: boolean
 ): Promise<string> {
-	var [request] =
-		await db`update request set isfulfilled=${isfulfilled} where id=${requestId} returning id`;
-	if (request.count == 0) return "No request found";
+	if (!(await staffSession())) return NO_ACCESS;
+
+	const parsedRequestId = z.coerce.number().int().safeParse(requestId);
+	if (!parsedRequestId.success || typeof isfulfilled !== "boolean") return "Invalid request.";
+
+	try {
+		const updated = await db`update request set isfulfilled=${isfulfilled} where id=${parsedRequestId.data} returning id`;
+		if (updated.count == 0) return "No request found";
+	} catch (e) {
+		return failed("setRequestFulfilled", e, "The request could not be updated.");
+	}
 
 	revalidatePath("/dashboard/maintainer");
 	return "";
@@ -345,6 +436,8 @@ export async function addFilament(
 	prevState: string,
 	data: FormData
 ): Promise<{ error: string | null }> {
+	if (!(await staffSession())) return { error: NO_ACCESS };
+
 	const materialShortName = data.get("filament-material") as string;
 	const methodShortName = data.get("filament-method") as string;
 	const colorName = data.get("filament-colorName") as string;
@@ -360,6 +453,8 @@ export async function addFilament(
 		return { error: "Material, method, and color name are required." };
 	if (Number.isNaN(costInDollars) || Number.isNaN(leadTimeInDays))
 		return { error: "Invalid cost or lead time." };
+	const inputError = filamentInputError(costInDollars, leadTimeInDays, [monoColor, diColorA, diColorB]);
+	if (inputError) return { error: inputError };
 
 	const colorParsed = SwatchConfigurationSchema.safeParse({
 		name: colorName,
@@ -383,8 +478,8 @@ export async function addFilament(
 			cons: [],
 			icon: null,
 		});
-	} catch (e: any) {
-		return { error: e.message };
+	} catch (e) {
+		return { error: failed("addFilament", e, "The filament could not be saved. Check that it is not a duplicate.") };
 	}
 
 	revalidatePath("/dashboard/maintainer/filaments");
@@ -395,6 +490,8 @@ export async function addManufacturingMethod(
 	prevState: string,
 	data: FormData
 ): Promise<string> {
+	if (!(await staffSession())) return NO_ACCESS;
+
 	const shortName = (data.get("shortName") as string)?.trim();
 	const wholeName = (data.get("wholeName") as string)?.trim();
 	const description = (data.get("description") as string) ?? "";
@@ -406,13 +503,15 @@ export async function addManufacturingMethod(
 	const unit = (data.get("unit") as string) || "g";
 
 	if (!shortName || !wholeName) return "Short name and whole name are required.";
+	if (learnMoreURL !== undefined && !HttpUrlSchema.safeParse(learnMoreURL).success) return "The learn more link must be an http or https URL.";
+
+	const parsed = ManufacturingMethodSchema.safeParse({ shortName, wholeName, description, icon, benefits, cons, learnMoreURL, company, unit });
+	if (!parsed.success) return failed("addManufacturingMethod input", parsed.error, INVALID_INPUT);
 
 	try {
-		await ManufacturingMethodServe.insert({
-			shortName, wholeName, description, icon, benefits, cons, learnMoreURL, company, unit,
-		} as any);
-	} catch (e: any) {
-		return e.message;
+		await ManufacturingMethodServe.insert(parsed.data);
+	} catch (e) {
+		return failed("addManufacturingMethod", e, "The manufacturing method could not be saved.");
 	}
 
 	revalidatePath("/dashboard/maintainer/filaments");
@@ -423,13 +522,16 @@ export async function deleteManufacturingMethod(
 	prevState: string,
 	data: FormData
 ): Promise<string> {
+	if (!(await staffSession())) return NO_ACCESS;
+
 	const shortName = data.get("shortName") as string;
 	if (!shortName) return "Short name is required.";
 
 	try {
 		await ManufacturingMethodServe.delete(shortName);
-	} catch (e: any) {
-		return e.message;
+	} catch (e) {
+		if (isStillInUse(e)) return "This manufacturing method is still used by filaments and cannot be deleted.";
+		return failed("deleteManufacturingMethod", e, "The manufacturing method could not be deleted.");
 	}
 
 	revalidatePath("/dashboard/maintainer/filaments");
@@ -440,6 +542,8 @@ export async function addMaterial(
 	prevState: string,
 	data: FormData
 ): Promise<string> {
+	if (!(await staffSession())) return NO_ACCESS;
+
 	const shortName = (data.get("shortName") as string)?.trim();
 	const wholeName = (data.get("wholeName") as string)?.trim();
 	const description = (data.get("description") as string) ?? "";
@@ -449,13 +553,15 @@ export async function addMaterial(
 	const learnMoreURL = (data.get("learnMoreURL") as string) || undefined;
 
 	if (!shortName || !wholeName) return "Short name and whole name are required.";
+	if (learnMoreURL !== undefined && !HttpUrlSchema.safeParse(learnMoreURL).success) return "The learn more link must be an http or https URL.";
+
+	const parsed = MaterialSchema.safeParse({ shortName, wholeName, description, icon, benefits, cons, learnMoreURL });
+	if (!parsed.success) return failed("addMaterial input", parsed.error, INVALID_INPUT);
 
 	try {
-		await MaterialServe.insert({
-			shortName, wholeName, description, icon, benefits, cons, learnMoreURL,
-		} as any);
-	} catch (e: any) {
-		return e.message;
+		await MaterialServe.insert(parsed.data);
+	} catch (e) {
+		return failed("addMaterial", e, "The material could not be saved.");
 	}
 
 	revalidatePath("/dashboard/maintainer/filaments");
@@ -466,13 +572,16 @@ export async function deleteMaterial(
 	prevState: string,
 	data: FormData
 ): Promise<string> {
+	if (!(await staffSession())) return NO_ACCESS;
+
 	const shortName = data.get("shortName") as string;
 	if (!shortName) return "Short name is required.";
 
 	try {
 		await MaterialServe.delete(shortName);
-	} catch (e: any) {
-		return e.message;
+	} catch (e) {
+		if (isStillInUse(e)) return "This material is still used by filaments and cannot be deleted.";
+		return failed("deleteMaterial", e, "The material could not be deleted.");
 	}
 
 	revalidatePath("/dashboard/maintainer/filaments");
@@ -483,6 +592,8 @@ export async function setFilamentInStock(
 	prevState: string,
 	data: FormData
 ): Promise<string> {
+	if (!(await staffSession())) return NO_ACCESS;
+
 	const filamentId = Number.parseInt(data.get("filament-id") as string);
 	const inStock = (data.get("filament-instock") as string) === "true";
 
@@ -490,8 +601,8 @@ export async function setFilamentInStock(
 
 	try {
 		await FilamentServe.setInStock(filamentId, inStock);
-	} catch (e: any) {
-		return "Failed to update filament with error: " + e.message;
+	} catch (e) {
+		return failed("setFilamentInStock", e, "Failed to update the filament.");
 	}
 
 	revalidatePath("/dashboard/maintainer/filaments");
@@ -502,13 +613,15 @@ export async function deleteFilament(
 	prevState: string,
 	data: FormData
 ): Promise<string> {
+	if (!(await staffSession())) return NO_ACCESS;
+
 	const filamentId = Number.parseInt(data.get("filament-id") as string);
 	if (Number.isNaN(filamentId)) return "Invalid filament ID.";
 
 	try {
 		await FilamentServe.delete(filamentId);
-	} catch (e: any) {
-		return e?.message ?? "Failed to delete filament.";
+	} catch (e) {
+		return failed("deleteFilament", e, "Failed to delete the filament. If parts use it, archive it instead.");
 	}
 	revalidatePath("/dashboard/maintainer/filaments");
 	return "";
@@ -518,6 +631,8 @@ export async function setFilamentArchived(
 	prevState: string,
 	data: FormData
 ): Promise<string> {
+	if (!(await staffSession())) return NO_ACCESS;
+
 	const filamentId = Number.parseInt(data.get("filament-id") as string);
 	const isArchived = (data.get("filament-archived") as string) === "true";
 
@@ -525,8 +640,8 @@ export async function setFilamentArchived(
 
 	try {
 		await FilamentServe.setArchived(filamentId, isArchived);
-	} catch (e: any) {
-		return "Failed to update filament with error: " + e.message;
+	} catch (e) {
+		return failed("setFilamentArchived", e, "Failed to update the filament.");
 	}
 	revalidatePath("/dashboard/maintainer/filaments");
 	return "";
@@ -536,6 +651,8 @@ export async function editManufacturingMethod(
 	prevState: string,
 	data: FormData
 ): Promise<string> {
+	if (!(await staffSession())) return NO_ACCESS;
+
 	const shortName = (data.get("shortName") as string)?.trim();
 	const wholeName = (data.get("wholeName") as string)?.trim();
 	const description = (data.get("description") as string) ?? "";
@@ -547,13 +664,15 @@ export async function editManufacturingMethod(
 	const unit = (data.get("unit") as string) || "g";
 
 	if (!shortName || !wholeName) return "Short name and whole name are required.";
+	if (learnMoreURL !== undefined && !HttpUrlSchema.safeParse(learnMoreURL).success) return "The learn more link must be an http or https URL.";
+
+	const parsed = ManufacturingMethodSchema.safeParse({ shortName, wholeName, description, icon, benefits, cons, learnMoreURL, company, unit });
+	if (!parsed.success) return failed("editManufacturingMethod input", parsed.error, INVALID_INPUT);
 
 	try {
-		await ManufacturingMethodServe.update({
-			shortName, wholeName, description, icon, benefits, cons, learnMoreURL, company, unit,
-		} as any);
-	} catch (e: any) {
-		return e.message;
+		await ManufacturingMethodServe.update(parsed.data);
+	} catch (e) {
+		return failed("editManufacturingMethod", e, "The manufacturing method could not be saved.");
 	}
 
 	revalidatePath("/dashboard/maintainer/filaments");
@@ -564,6 +683,8 @@ export async function editMaterial(
 	prevState: string,
 	data: FormData
 ): Promise<string> {
+	if (!(await staffSession())) return NO_ACCESS;
+
 	const shortName = (data.get("shortName") as string)?.trim();
 	const wholeName = (data.get("wholeName") as string)?.trim();
 	const description = (data.get("description") as string) ?? "";
@@ -573,13 +694,15 @@ export async function editMaterial(
 	const learnMoreURL = (data.get("learnMoreURL") as string) || undefined;
 
 	if (!shortName || !wholeName) return "Short name and whole name are required.";
+	if (learnMoreURL !== undefined && !HttpUrlSchema.safeParse(learnMoreURL).success) return "The learn more link must be an http or https URL.";
+
+	const parsed = MaterialSchema.safeParse({ shortName, wholeName, description, icon, benefits, cons, learnMoreURL });
+	if (!parsed.success) return failed("editMaterial input", parsed.error, INVALID_INPUT);
 
 	try {
-		await MaterialServe.update({
-			shortName, wholeName, description, icon, benefits, cons, learnMoreURL,
-		} as any);
-	} catch (e: any) {
-		return e.message;
+		await MaterialServe.update(parsed.data);
+	} catch (e) {
+		return failed("editMaterial", e, "The material could not be saved.");
 	}
 
 	revalidatePath("/dashboard/maintainer/filaments");
@@ -590,6 +713,8 @@ export async function editFilament(
 	prevState: string,
 	data: FormData
 ): Promise<{ error: string | null }> {
+	if (!(await staffSession())) return { error: NO_ACCESS };
+
 	const filamentId = Number.parseInt(data.get("filament-id") as string);
 	const colorName = data.get("filament-colorName") as string;
 	const monoColor = (data.get("filament-mono-color") as string) || undefined;
@@ -604,6 +729,8 @@ export async function editFilament(
 	if (!colorName) return { error: "Color name is required." };
 	if (Number.isNaN(costInDollars) || Number.isNaN(leadTimeInDays))
 		return { error: "Invalid cost or lead time." };
+	const inputError = filamentInputError(costInDollars, leadTimeInDays, [monoColor, diColorA, diColorB]);
+	if (inputError) return { error: inputError };
 
 	const colorParsed = SwatchConfigurationSchema.safeParse({
 		name: colorName,
@@ -621,8 +748,8 @@ export async function editFilament(
 			leadTimeInDays,
 			description,
 		});
-	} catch (e: any) {
-		return { error: e.message };
+	} catch (e) {
+		return { error: failed("editFilament", e, "The filament could not be saved.") };
 	}
 
 	revalidatePath("/dashboard/maintainer/filaments");
@@ -630,20 +757,28 @@ export async function editFilament(
 }
 
 const postProjectShowcaseSchema = z.object({
-	title: z.string(),
-	description: z.string(),
-	author: z.string(),
+	title: z.string().max(200),
+	description: z.string().max(5000),
+	author: z.string().max(200),
 });
+
+/**
+ * The showcase code throws a few deliberate messages about the uploaded image ("The image must be ...").
+ * Those are safe to show. Anything else (database errors, file paths) is logged and replaced.
+ */
+function showcaseFailure(error: unknown): string {
+	if (error instanceof Error && error.message.startsWith("The image ")) return error.message;
+	return failed("showcase", error, "The project could not be saved. Please try again.");
+}
 export async function postProjectShowcase(prevState: APIData<{}>, data: FormData) {
-	const jwtPayload = await serveOptionalSession();
-	if (jwtPayload == null || jwtPayload.permission == AccountPermission.User) return resUnauthorized();
+	if (!(await staffSession())) return resUnauthorized();
 
 	const parsedData = postProjectShowcaseSchema.safeParse({
 		title: data.get("title"),
 		description: data.get("description"),
 		author: data.get("author")
 	});
-	if (!parsedData.success) return resError(parsedData.error.message);
+	if (!parsedData.success) return resError(failed("postProjectShowcase input", parsedData.error, INVALID_INPUT));
 
 	const image = data.get("image") as File;
 
@@ -651,26 +786,24 @@ export async function postProjectShowcase(prevState: APIData<{}>, data: FormData
 		await ProjectSpotlightServe.insertProjectShowcase(parsedData.data, image);
 	}
 	catch (ex) {
-		return resError((ex as Error).message);
+		return resError(showcaseFailure(ex));
 	}
 	revalidatePath("/project-spotlight");
 	return resOk();
 }
 
 export async function deleteProjectShowcase(prevState: APIData<{}>, data: FormData) {
-	const jwtPayload = await serveOptionalSession();
-	if (jwtPayload == null || jwtPayload.permission == AccountPermission.User) return resUnauthorized();
+	if (!(await staffSession())) return resUnauthorized();
 
 	const parsedData = z.string().safeParse(data.get("projectId"));
 
-	if (!parsedData.success) return resError(parsedData.error.message);
+	if (!parsedData.success) return resError(failed("deleteProjectShowcase input", parsedData.error, INVALID_INPUT));
 
 	try {
 		await ProjectSpotlightServe.deleteProjectShowcase(parsedData.data);
 	}
 	catch (ex) {
-		console.error(ex);
-		return resError((ex as Error).message);
+		return resError(showcaseFailure(ex));
 	}
 	revalidatePath("/project-spotlight");
 	return resOk();
@@ -678,8 +811,7 @@ export async function deleteProjectShowcase(prevState: APIData<{}>, data: FormDa
 
 const editProjectShowcaseSchema = postProjectShowcaseSchema.partial().and(z.object({ id: z.string() }));
 export async function editProjectShowcase(prevState: APIData<{}>, data: FormData) {
-	const jwtPayload = await serveOptionalSession();
-	if (jwtPayload == null || jwtPayload.permission == AccountPermission.User) return resUnauthorized();
+	if (!(await staffSession())) return resUnauthorized();
 
 	console.log(data);
 
@@ -689,7 +821,7 @@ export async function editProjectShowcase(prevState: APIData<{}>, data: FormData
 		author: data.get("author"),
 		id: data.get("projectId")
 	});
-	if (!parsedData.success) return resError(parsedData.error.message);
+	if (!parsedData.success) return resError(failed("editProjectShowcase input", parsedData.error, INVALID_INPUT));
 
 	let dataToUpdated: Omit<Partial<ProjectSpotlight>, "id" | "hasImage"> & { id: ProjectSpotlight["id"] } = {
 		id: parsedData.data!.id
@@ -703,8 +835,7 @@ export async function editProjectShowcase(prevState: APIData<{}>, data: FormData
 		await ProjectSpotlightServe.editProjectShowcase(dataToUpdated);
 	}
 	catch (ex) {
-		console.error(ex);
-		return resError((ex as Error).message);
+		return resError(showcaseFailure(ex));
 	}
 	revalidatePath("/project-spotlight");
 	return resOk();

@@ -3,8 +3,19 @@ apps/core/api/wwwroot
 ignored/
 .DS_Store
 
-# env
-# .env
+# env: the build still loads .env (getConfig() runs while next build imports modules), so it is not
+# excluded yet. The final image copies only built files, and nothing inlines .env into them anymore.
+# To keep .env out of the build entirely, pass the values as build secrets and then add .env* here.
+.env.example
+
+# Not needed to build or run
+.git
+.claude
+.claire
+.vscode
+*.zip
+pnw3d-sectest*
+cron/node_modules
 
 uploads
 

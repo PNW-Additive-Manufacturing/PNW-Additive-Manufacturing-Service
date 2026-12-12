@@ -1,5 +1,5 @@
 import { resOkData } from "@/app/api/APIResponse";
-import { login } from "@/app/api/util/AccountHelper";
+import { login, sessionCookieOptions } from "@/app/api/util/AccountHelper";
 import { serveOptionalSession } from "@/app/api/util/SessionHelper";
 import getConfig from "@/app/getConfig";
 import AccountServe from "@/app/Types/Account/AccountServe";
@@ -52,7 +52,7 @@ export async function GET(request: NextRequest)
 				accountDetails.isEmailVerified,
 				accountDetails.isBanned
 			);
-			res.cookies.set(envConfig.sessionCookie, token);
+			res.cookies.set(envConfig.sessionCookie, token, sessionCookieOptions());
 		}
 
 		return res;

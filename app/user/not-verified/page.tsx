@@ -10,7 +10,6 @@ import HorizontalWrap from "@/app/components/HorizontalWrap";
 import { RegularEnvelope } from "lineicons-react";
 import Image from "next/image";
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { useContext, useState } from "react";
 import { useFormState, useFormStatus } from "react-dom";
 import { Alert } from "@mui/material";
@@ -48,8 +47,25 @@ export default function Page() {
 
 	const accountScope = useContext(AccountContext);
 
+	// Nobody is signed in before the email is verified, so this is also where an unknown, used or
+	// expired link lands. Signing in sends a new link.
 	if (!accountScope.isSingedIn) {
-		redirect("/not-found");
+		return (
+			<HorizontalWrap className="py-8">
+				<div className="mx-auto w-fit">
+					<h1 className="text-2xl mt-8">Validate PNW Email</h1>
+					<p className="mt-4">
+						This link does not work. It may have expired or already been used.
+					</p>
+					<p className="mt-2">
+						Sign in with your email and password and we will send you a new link.
+					</p>
+					<Link href="/user/login">
+						<button className="w-fit mt-6">Sign In</button>
+					</Link>
+				</div>
+			</HorizontalWrap>
+		);
 	}
 
 	return (
@@ -75,7 +91,7 @@ export default function Page() {
 					{data?.isComplete && data.errorMessage && (
 						<>
 							<p className="text-red-500 mt-2">
-								An issue occurred. If this continues, email
+								{data.errorMessage} If this continues, email
 								support.
 							</p>
 						</>

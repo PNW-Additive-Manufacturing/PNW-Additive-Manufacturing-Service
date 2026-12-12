@@ -332,7 +332,9 @@ export class RequestServe {
 		const amountInCents = dollarsToCents(costs.totalCost);
 		const feesInCents = dollarsToCents(costs.fees);
 
-		await db`UPDATE Request SET TotalPriceInCents = ${amountInCents}, FeesInCents = ${feesInCents}, EstimatedCompletionDate = ${estimatedCompletion} WHERE Id = ${requestId} `;
+		// PaidAt IS NULL: a payment that lands between the check above and this update must not be repriced.
+		const updated = await db`UPDATE Request SET TotalPriceInCents = ${amountInCents}, FeesInCents = ${feesInCents}, EstimatedCompletionDate = ${estimatedCompletion} WHERE Id = ${requestId} AND PaidAt IS NULL`;
+		if (updated.count !== 1) throw new Error("Quote cannot be modified after payment!");
 	}
 
 	public static async setAsPaid(

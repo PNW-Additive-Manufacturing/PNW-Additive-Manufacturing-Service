@@ -1,5 +1,3 @@
-"use server";
-
 import { RegularDiamondAlt } from "lineicons-react";
 import AMImage from "../components/AMImage";
 import DropdownSection from "../components/DropdownSection";

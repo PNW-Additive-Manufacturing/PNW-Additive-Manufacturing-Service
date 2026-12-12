@@ -1,8 +1,11 @@
+import { requireAdminPage } from "@/app/api/util/PageGuards";
 import HorizontalWrap from "@/app/components/HorizontalWrap";
 import { Suspense } from "react";
 import FinancialReport from "./FinancialReport";
 
 export default async function Accounting() {
+	await requireAdminPage();
+
     return <>
         <HorizontalWrap>
             <div className="py-8 flex flex-col gap-4">

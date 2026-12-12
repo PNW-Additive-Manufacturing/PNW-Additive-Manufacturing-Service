@@ -1,5 +1,4 @@
-"use server";
-
+import { requireStaffPage } from "@/app/api/util/PageGuards";
 import HorizontalWrap from "../components/HorizontalWrap";
 import FilamentServe from "../Types/Filament/FilamentServe";
 import FilamentBlock from "./FilamentBlock";
@@ -8,6 +7,8 @@ import SendTestEmailForm from "./SendTestEmailForm";
 import DateTest from "./DateTest";
 
 export default async function Page() {
+	await requireStaffPage();
+
 	const availableFilaments = await FilamentServe.queryAll();
 
 	return (

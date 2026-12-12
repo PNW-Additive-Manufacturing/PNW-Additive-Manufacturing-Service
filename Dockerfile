@@ -33,13 +33,25 @@ RUN apk add --no-cache curl
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 
-# Copy only necessary files
+# Copy only necessary files. node_modules, public and the config stay owned by root. The built
+# app in .next is owned by the unprivileged "node" user (uid 1000) because next start writes
+# .next/cache at run time.
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/package.json ./package.json
+# next start reads some options (poweredByHeader among them) from the config file at run time.
+# Without the file in this image those options silently fall back to their defaults.
+COPY --from=builder /app/next.config.js ./next.config.js
 COPY --from=builder /app/node_modules ./node_modules
 
-# Copy built application with correct permissions
-COPY --from=builder /app/.next ./.next
+# Built application. .next/cache (image optimizer and fetch cache) is written at run time.
+COPY --from=builder --chown=node:node /app/.next ./.next
+
+# Default upload location. In production UPLOAD_DIR normally points at a mounted volume; that
+# volume must be owned by uid 1000 (see the deploy notes) because a mount hides this directory.
+RUN mkdir -p /app/uploads && chown node:node /app/uploads
+
+# Run as an unprivileged user
+USER node
 
 # Expose port
 EXPOSE 3000

@@ -1,9 +1,8 @@
 import { resError, resOk } from "@/app/api/APIResponse";
-import db from "@/app/api/Database";
+import { VERIFICATION_EMAIL_COOLDOWN_MINUTES } from "@/app/api/util/AccountHelper";
 import { sendVerificationEmail } from "@/app/api/util/Mail";
 import { serveRequiredSession } from "@/app/api/util/SessionHelper";
 import AccountServe from "@/app/Types/Account/AccountServe";
-import * as crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 
 /**
@@ -40,14 +39,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 			);
 		}
 
-		// Generate new verification code
-		const verificationCode = crypto.randomBytes(16).toString("hex");
-
-		// Delete existing code and create new one
-		await db.begin(async (db) => {
-			await db`DELETE FROM accountverificationcode WHERE accountemail=${session.email}`;
-			await db`INSERT INTO accountverificationcode (accountemail, code) VALUES (${session.email}, ${verificationCode})`;
-		});
+		// New code, replacing the old one. Refused while the last link is younger than the cooldown.
+		const verificationCode = await AccountServe.issueVerificationCode(
+			session.email,
+			VERIFICATION_EMAIL_COOLDOWN_MINUTES
+		);
+		if (verificationCode == null) {
+			return NextResponse.json(
+				resError("A link was sent a moment ago. Please wait a few minutes before asking for another."),
+				{ status: 429 }
+			);
+		}
 
 		// Send verification email
 		const emailSent = await sendVerificationEmail(

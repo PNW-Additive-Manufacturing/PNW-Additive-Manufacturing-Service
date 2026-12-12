@@ -3,7 +3,8 @@
 import { AccountPermission } from "@/app/Types/Account/Account";
 import { z } from "zod";
 import getConfig from "../../getConfig";
-import { serveOptionalSession } from "../util/SessionHelper";
+import { PrinterIdentifierSchema } from "./farmServ";
+import { serveMaintainerSession } from "../util/SessionHelper";
 
 const env = getConfig();
 
@@ -22,6 +23,12 @@ const sliceSchema = z.object({
 });
 
 export async function uploadToFarm(prevState: any, formData: FormData) {
+	try {
+		await serveMaintainerSession();
+	} catch {
+		return { success: false, message: "You do not have access to this resource!" };
+	}
+
 	// const { data: parsedData, error: schemaError } = sliceSchema.safeParse({
 	// 	infillPercentage: formData.get("infillPercentage"),
 	// 	useSupports: formData.get("useSupports"),
@@ -71,24 +78,25 @@ export async function uploadToFarm(prevState: any, formData: FormData) {
 }
 
 const markAsEmptySchema = z.object({
-	identity: z.string()
+	identity: PrinterIdentifierSchema
 });
 export async function markAsEmpty(prevState: any, formData: FormData) {
+	try {
+		await serveMaintainerSession();
+	} catch {
+		return;
+	}
+
 	const parsedData = markAsEmptySchema.safeParse({
 		identity: formData.get("identity")
 	});
 	if (!parsedData.success) {
-		return `Schema Error: ${parsedData.error}`;
-	}
-
-	const JWT = await serveOptionalSession();
-	if (JWT == null || JWT.permission == AccountPermission.User) {
-		return;
+		return "Invalid printer identifier.";
 	}
 
 	try {
 		await fetch(
-			`${env.farmAPIUrl}/printers/${parsedData.data.identity}/markAsCleared`,
+			`${env.farmAPIUrl}/printers/${encodeURIComponent(parsedData.data.identity)}/markAsCleared`,
 			{
 				method: "POST"
 			}
@@ -106,6 +114,12 @@ export async function slice(
 	message?: string;
 	durationAsSeconds?: number;
 }> {
+	try {
+		await serveMaintainerSession();
+	} catch {
+		return { success: false, message: "You do not have access to this resource!" };
+	}
+
 	// const { data: parsedData, error: schemaError } = sliceSchema.safeParse({
 	// 	infillPercentage: formDate.get("infillPercentage"),
 	// 	useSupports: formDate.get("useSupports"),

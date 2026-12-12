@@ -47,7 +47,6 @@ export default function Team() {
 							name="Aaron Jung"
 							role="Developer and President of AM Club"
 							email="jung416@pnw.edu"
-							phone="630-862-5509"
 							avatar="/assets/aaron.png" />
 						<Card
 							name="Ben Cole"

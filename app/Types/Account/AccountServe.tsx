@@ -118,32 +118,32 @@ export default class AccountServe {
 		};
 	}
 
-	public static async recreateVerificationCode(
+	/**
+	 * Makes a fresh verification code for an account, replacing the old one. Returns null, and
+	 * changes nothing, when the current code is younger than the cooldown. That keeps the resend
+	 * paths (sign in, sign up again, the resend button) from being used to flood an inbox. It is
+	 * one statement, so two requests at the same moment cannot both pass.
+	 */
+	public static async issueVerificationCode(
 		accountEmail: string,
-		dbContext?: postgres.Sql<{}>
-	): Promise<AccountEmailVerification> {
-		dbContext = dbContext ?? db;
+		cooldownInMinutes: number
+	): Promise<string | null> {
+		const newestAllowedCreation = new Date(Date.now() - cooldownInMinutes * 60000);
+		const verificationCode = Crypto.GetRandomString(16);
 
-		return await dbContext.begin(async (dbTransaction) => {
-			await dbTransaction`DELETE FROM accountverificationcode WHERE accountemail=${accountEmail}`;
+		const rows = await db`INSERT INTO accountverificationcode (accountemail, code) VALUES (${accountEmail}, ${verificationCode})
+			ON CONFLICT (accountemail) DO UPDATE SET code=EXCLUDED.code, createdat=NOW()
+			WHERE accountverificationcode.createdat < ${newestAllowedCreation}
+			RETURNING code`;
 
-			const verificationCode = Crypto.GetRandomString(16);
-			const insertedRow =
-				await dbTransaction`INSERT INTO accountverificationcode (accountemail, code) VALUES (${accountEmail}, ${verificationCode}) returning createdat`;
-
-			return {
-				accountEmail,
-				code: verificationCode,
-				createdAt: insertedRow.at(0)!.createdat
-			} as AccountEmailVerification;
-		});
+		return rows.length === 0 ? null : (rows[0].code as string);
 	}
 
 	public static async sendPasswordReset(accountEmail: string, dbContext?: postgres.Sql<{}>) {
 		dbContext = dbContext ?? db;
 
-		// TODO: Differentiate the response if account does not exist in the first place because AccountEmail MUST reference a row.
-		return await dbContext.begin(async (dbTransaction) => {
+		// An email with no account fails the foreign key below. The caller answers the same either way.
+		const created = await dbContext.begin(async (dbTransaction) => {
 
 			const existingPasswordReset = await dbTransaction`SELECT MAX(CreatedAt) FROM AccountPasswordResetCode WHERE AccountEmail=${accountEmail}`;
 			if (existingPasswordReset.at(0)?.max != null) {
@@ -161,12 +161,27 @@ export default class AccountServe {
 			const insertedRow =
 				await dbTransaction`INSERT INTO AccountPasswordResetCode (AccountEmail, CreatedAt, Code) VALUES (${accountEmail}, ${createdAt}, ${resetCode})`;
 
-			await Mail.sendEmail(accountEmail, "Reset your AMS Password", await Mail.passwordResetTemplate(`${appConfig.hostURL}/user/reset-password/?code=${resetCode}`));
-
 			return {
+				resetCode,
 				validUntil: new Date(createdAt + appConfig.accountPasswordResetExpiration * 60000)
 			}
 		});
+
+		// The mail is sent without waiting for the mail server. Waiting would make an email with an
+		// account answer slower than one without, which shows which emails have accounts. A failed
+		// mail removes the code, so the person can ask again at once.
+		Mail.passwordResetTemplate(`${appConfig.hostURL}/user/reset-password/?code=${created.resetCode}`)
+			.then((html) => Mail.sendEmail(accountEmail, "Reset your AMS Password", html))
+			.catch(async (error) => {
+				console.error("[PASSWORD RESET] Failed to send the mail", error);
+				try {
+					await db`DELETE FROM AccountPasswordResetCode WHERE Code=${created.resetCode}`;
+				} catch (cleanupError) {
+					console.error("[PASSWORD RESET] Failed to remove the unused code", cleanupError);
+				}
+			});
+
+		return { validUntil: created.validUntil };
 	}
 
 	public static transactionFromSQLQuery(row: postgres.Row): WalletTransaction {

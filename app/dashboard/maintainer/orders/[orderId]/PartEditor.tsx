@@ -190,7 +190,6 @@ export default function PartEditor({
 				}
 				if (isCostChanged) modifiedData.priceInDollars = data.get("costInDollars") as any;
 
-				console.log(modifiedData);
 
 				updatePart(part, modifiedData);
 

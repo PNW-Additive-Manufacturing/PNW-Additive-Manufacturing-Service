@@ -1,35 +1,19 @@
-"use server";
-
 import db from "@/app/api/Database";
-import { serveRequiredSession } from "@/app/api/util/SessionHelper";
+import { requireStaffPage } from "@/app/api/util/PageGuards";
 import HorizontalWrap from "@/app/components/HorizontalWrap";
 import FilamentSpoolIcon from "@/app/components/icons/FilamentSpoolIcon";
 import getConfig from "@/app/getConfig";
 import { AccountPermission } from "@/app/Types/Account/Account";
 import { RegularCart, RegularLicense } from "lineicons-react";
-import { redirect } from "next/navigation";
 import { FaRegMoneyBillAlt } from "react-icons/fa";
 import { MdOutlineWavingHand } from "react-icons/md";
 
 const envConfig = getConfig();
 
 export default async function Maintainer() {
-	let jwtPayload;
-	try {
-		jwtPayload = await serveRequiredSession();
-	} catch (error) {
-		redirect("/user/login");
-	}
-
-	let permission: AccountPermission | null;
-	try {
-		permission = jwtPayload?.permission as AccountPermission;
-		if (permission !== AccountPermission.Maintainer && permission !== AccountPermission.Admin) {
-			redirect("/dashboard/user");
-		}
-	} catch {
-		redirect("/user/login");
-	}
+	// Redirects to the login page, the banned page or the customer dashboard when needed.
+	const jwtPayload = await requireStaffPage();
+	const permission = jwtPayload.permission;
 
 	const orderCount = (await db`SELECT COUNT(*) FROM Request WHERE FulfilledAt IS NULL`)[0] as {
 		count: number;

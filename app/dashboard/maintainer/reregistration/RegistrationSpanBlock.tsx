@@ -89,7 +89,6 @@ export default function RegistrationSpanBlock({ span }: { span: RegistrationSpan
 
     }, [doShowEntries]);
 
-    console.log(isFetchingEntries, fetchedEntries);
 
     return <>
 
@@ -99,7 +98,7 @@ export default function RegistrationSpanBlock({ span }: { span: RegistrationSpan
 
                 <p className="font-semibold">{span.name}</p>
                 <p className="text-sm">
-                    {formateDate(span.beginAt)} — {formateDate(span.endAt)}
+                    {formateDate(span.beginAt)} to {formateDate(span.endAt)}
                 </p>
 
             </div>

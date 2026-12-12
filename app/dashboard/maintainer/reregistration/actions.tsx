@@ -1,23 +1,37 @@
 "use server";
 
-import { resAttemptAsync, resOk, resOkData, resUnauthorized } from "@/app/api/APIResponse";
-import { serveOptionalSession } from "@/app/api/util/SessionHelper";
-import { AccountPermission } from "@/app/Types/Account/Account";
+import { APIData, resError, resOk, resOkData, resUnauthorized } from "@/app/api/APIResponse";
+import { serveAdminSession } from "@/app/api/util/SessionHelper";
 import { makeHashedRegistrationSpan, RegistrationSpanIDSchema, RegistrationSpanSchema } from "@/app/Types/RegistrationSpan/RegistrationSpan";
 import { addRegistrationSpan, deleteAccountInRegistrationSpan, queryRegistrationSpanEntries, updateRegistrationSpan } from "@/app/Types/RegistrationSpan/RegistrationSpanServe";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
+/**
+ * Runs an action body and turns any failure into a fixed message. The error text of a
+ * failed database call names tables and constraints, so it is logged here and not returned.
+ */
+async function resAttemptAsync<D extends Record<string, any>>(fun: () => Promise<APIData<D>>): Promise<APIData<D>> {
+    try {
+        return await fun();
+    }
+    catch (error) {
+        console.error("[reregistration]", error);
+        if (error instanceof z.ZodError) return resError("Some of the values are not valid.");
+        return resError("Something went wrong. Please try again.");
+    }
+}
+
 const RegistrationSpanSchemaWithoutId = RegistrationSpanSchema.omit({ id: true });
 
 export async function actionAddRegistrationSpan(formData: FormData) {
 
-    const JWT = await serveOptionalSession();
+    const JWT = await serveAdminSession().catch(() => null);
 
     return resAttemptAsync(async () => {
 
         // Auth
-        if (JWT === null || JWT.permission !== AccountPermission.Admin) return resUnauthorized();
+        if (JWT === null) return resUnauthorized();
 
         // Parse formData
         const spanToAddWithoutId = RegistrationSpanSchemaWithoutId.parse(Object.fromEntries(formData)); // Convert formData from class to Record<string, any>
@@ -37,12 +51,12 @@ export async function actionAddRegistrationSpan(formData: FormData) {
 const ActionDeleteRegistrationSpanSchema = z.object({ spanId: RegistrationSpanIDSchema });
 
 export async function actionDeleteRegistrationSpan(formData: FormData) {
-    const JWT = await serveOptionalSession();
+    const JWT = await serveAdminSession().catch(() => null);
 
     return resAttemptAsync(async () => {
 
         // Auth
-        if (JWT === null || JWT.permission !== AccountPermission.Admin) return resUnauthorized();
+        if (JWT === null) return resUnauthorized();
 
         // Parse formData
         const actionData = ActionDeleteRegistrationSpanSchema.parse(Object.fromEntries(formData));
@@ -65,10 +79,10 @@ const ActionUpdateRegistrationSpanSchema = z.object({
 });
 
 export async function actionUpdateRegistrationSpan(formData: FormData) {
-    const JWT = await serveOptionalSession();
+    const JWT = await serveAdminSession().catch(() => null);
 
     return resAttemptAsync(async () => {
-        if (JWT === null || JWT.permission !== AccountPermission.Admin) return resUnauthorized();
+        if (JWT === null) return resUnauthorized();
 
         const { spanId, name, beginAt, endAt } = ActionUpdateRegistrationSpanSchema.parse(Object.fromEntries(formData));
 
@@ -85,12 +99,12 @@ const ActionFetchRegistrationSpanEntriesSchema = z.object({ spanId: Registration
 
 export async function actionFetchRegistrationSpanEntries(formData: FormData) {
 
-    const JWT = await serveOptionalSession();
+    const JWT = await serveAdminSession().catch(() => null);
 
     return await resAttemptAsync(async () => {
 
         // Auth
-        if (JWT === null || JWT.permission !== AccountPermission.Admin) return resUnauthorized();
+        if (JWT === null) return resUnauthorized();
 
         // Parse formData
         const actionData = ActionFetchRegistrationSpanEntriesSchema.parse(Object.fromEntries(formData));
