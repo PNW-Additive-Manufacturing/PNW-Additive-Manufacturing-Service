@@ -21,7 +21,10 @@ function positiveIntegerFromEnvironment(variableName: string, defaultValue: numb
 const environmentSchema = z.literal("development").or(z.literal("production"));
 
 export default function getConfig() {
-	const hostURL = process.env["COOLIFY_FQDN"] ?? "http://localhost:3000";
+	// The address visitors use. SITE_URL wins over COOLIFY_FQDN, which Coolify sets to the address
+	// its proxy serves (http) even when visitors arrive over https through Cloudflare. Links in mail
+	// and the same-site checks (login redirect, email verification) must use the visitor's address.
+	const hostURL = (process.env["SITE_URL"] || process.env["COOLIFY_FQDN"] || "http://localhost:3000").replace(/\/+$/, "");
 	const farmAPIUrl = getProcessEnvironmentVariable("FARM_API_URL");
 	const uploadDir = getProcessEnvironmentVariable("UPLOAD_DIR");
 	const uploadModelDir = `${uploadDir}/models`;
@@ -53,6 +56,10 @@ export default function getConfig() {
 	const trustedProxyHopsParsed = trustedProxyHopsText == null ? 1 : Number.parseInt(trustedProxyHopsText);
 	const trustedProxyHops = Number.isInteger(trustedProxyHopsParsed) && trustedProxyHopsParsed >= 0 ? trustedProxyHopsParsed : 1;
 
+	// Behind Cloudflare (for example a Cloudflare Tunnel), Cloudflare puts the visitor's address in
+	// CF-Connecting-IP. Only turn this on when the app cannot be reached except through Cloudflare.
+	const trustCloudflareConnectingIp = process.env["TRUST_CF_CONNECTING_IP"] === "true";
+
 	// Failed sign ins allowed per client address in 15 minutes.
 	const loginIpMaxFailures = positiveIntegerFromEnvironment("LOGIN_IP_MAX_FAILURES", 30);
 
@@ -83,6 +90,7 @@ export default function getConfig() {
 		accountPasswordResetExpiration,
 		emailVerificationExpirationMinutes,
 		trustedProxyHops,
+		trustCloudflareConnectingIp,
 		loginIpMaxFailures,
 		mailRequestsPerIpPerHour,
 		sessionCookieSecure

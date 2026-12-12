@@ -137,6 +137,11 @@ function normalizeIp(address: string): string | null {
  * is no trusted proxy and the header is ignored. Falls back to X-Real-IP, then to one shared bucket.
  */
 export function getClientIp(headers: HeaderReader): string {
+	if (envConfig.trustCloudflareConnectingIp) {
+		const ip = normalizeIp(headers.get("cf-connecting-ip") ?? "");
+		if (ip) return ip;
+	}
+
 	const hops = envConfig.trustedProxyHops;
 
 	if (hops > 0) {
